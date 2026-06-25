@@ -6,7 +6,8 @@ proc findContract(thisNode: NimNode): NimNode =
   ## Finds contractual entities inside 'contractual' block.
   result = thisNode
   case result.kind:
-  of nnkProcDef, nnkConverterDef, nnkMethodDef:
+  of nnkProcDef, nnkFuncDef, nnkConverterDef, nnkMethodDef:
+    # `func` (nnkFuncDef) is a noSideEffect proc; handled identically.
     result = proceduralContract(result)
   of nnkIteratorDef:
     result = iteratorContract(result)
