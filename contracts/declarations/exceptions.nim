@@ -10,3 +10,6 @@ type
     ## violation of an assurance
   LoopInvariantDefect*  = object of ContractDefect ## \
     ## violation of a loop/iterator invariant
+  InvariantDefect*     = object of ContractDefect ## \
+    ## violation of a type invariant (checked at entry/exit of routines
+    ## attached to the type and after construction)
