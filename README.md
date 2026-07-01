@@ -114,7 +114,8 @@ block. They are bound to plain Nim code blocks, so no additional marking
 is needed. CoCo include:
 - `proc` is ``procedure``, ``converter`` or ``method`` declaration
 - `loop` is ``iterator`` declaration or either ``for`` or ``while`` loop
-- `type` is ``type`` declaration (to be used in future versions)
+- `type` is a ``type`` declaration with a ``invariant(T):`` clause (see
+  [Type invariants](#type-invariants))
 
 It is advised, although not needed, to use ``contractual`` block
 for whole modules and any modules that utilize them.
@@ -214,16 +215,62 @@ to specify what conditions will be true if an exception raises (notice they
 are not necessarily the same conditions).
 
 ### Object-Oriented Contracts
-New context `type` is planned for future versions. With it's introduction
-both `proc` and `loop` contexts will be changed to force object-oriented
-rules. For now, user should follow them manually.
+The `type` context is now supported for **type invariants** (see
+[Type invariants](#type-invariants)). The remaining object-oriented rules
+(inheritance: a subtype may weaken `require`, must strengthen `ensure`, and
+inherits the type invariant; exception contracts) are still future work —
+for now, the user should follow them manually.
 
 |     contract   |  containing | inheritance |
 |----------------|:-----------:|:-----------:|
-| type invariant |    added    |      ?      |
+| type invariant |    added    |    future   |
 |  pre-condition |    added    | alternative |
 | loop invariant |    added    |    added    |
 | post-condition |    added    |    added    |
+
+
+## Type invariants
+A type declares an invariant over its fields with a top-level
+``invariant(T): <expr>`` call inside a ``contractual`` block. The type
+declaration and the routines that touch it must live in the same block. The
+invariant expression references the type's fields directly; the macro rewrites
+them to ``self.<field>`` for the relevant instance.
+
+```nim
+contractual:
+  type Counter = object
+    x, y: int
+
+  invariant(Counter):
+    x > 0 and y > 0
+
+  proc newCounter(a, b: int): Counter =
+    body:
+      Counter(x: a, y: b)            # invariant checked at exit on `result`
+
+  proc setX(v: var Counter; n: int) =
+    body:
+      v.x = n                         # invariant checked at entry AND at exit
+
+  proc readX(c: Counter): int =
+    body:
+      c.x                             # invariant checked at entry only
+```
+
+The invariant is checked automatically on routines of the same block whose
+signature touches ``T``:
+
+- ``var T`` parameter  -> checked at entry **and** at exit (defer)
+- ``T`` value parameter -> checked at entry only (the input must already hold)
+- return type ``T``    -> checked at exit (defer) on ``result` (constructors)
+
+A violation raises ``InvariantDefect``. Checks compile away in release mode,
+like other contracts.
+
+**Limitations** (future work): matching is by type name (aliases and generics
+are not supported); the ``type`` and its routines must be in the same
+``contractual`` block; inheritance of invariants and subtyping rules for
+pre/post-conditions are not enforced.
 
 
 
