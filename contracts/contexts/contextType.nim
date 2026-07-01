@@ -34,6 +34,13 @@ type EntityKind = enum
    blocklike,    # block of code
    other         # other code
 
+## A type invariant declared via ``invariant(T): <expr>`` in a ``contractual``
+## block (Phase H). ``fields`` are ``T``'s field names (so the body can be
+## rewritten as ``self.<field>``); ``body`` is the invariant expression.
+type TypeInvariant = tuple
+   fields: seq[string]
+   body: NimNode
+
 ## Context data for handling.
 type Context = ref object
    name:     string
@@ -47,10 +54,13 @@ type Context = ref object
    original: NimNode  # original source
    final:    NimNode  # final code
    olds: NimNode      # old/previous values
+   typeInvEntry: NimNode  # type-invariant conditions checked at entry (nil if none)
+   typeInvExit: NimNode   # type-invariant conditions checked at exit (nil if none)
 
 
 # forward-declaration
-proc findContract(thisNode: NimNode): NimNode
+proc findContract(thisNode: NimNode,
+                  invs: Table[string, TypeInvariant] = initTable[string, TypeInvariant]()): NimNode
   ## Finds any occurences of contracts
 
 
