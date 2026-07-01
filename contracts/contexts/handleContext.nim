@@ -32,16 +32,24 @@ proc handle(ct: Context, handler: proc(ct: Context) {.closure.}): NimNode =
    # add generated docs and generate it in the code
    if ct.kind != EntityKind.blocklike:
       ct.docsNode.add2docs(docs)
-      result.docs2body(ct.docsNode)
 
    let stmtsIdx = ct.tail.findChildIdx(it.kind == nnkStmtList)
    ct.tail[stmtsIdx] = findContract(ct.impl)
 
    if ct.kind == EntityKind.declaration:
       let tmp = ct.tail[stmtsIdx]
-      ct.tail[stmtsIdx] = newStmtList(result, tmp)
+      # Place the doc comment as the first child of the routine body so that
+      # ``nim doc`` recognises it as the symbol documentation. Nesting it
+      # inside ``result`` (a nested stmtList) hides it from the doc generator
+      # (issue #20: doc comment lost when a ``body:`` section is present).
+      if ct.docsNode.strVal != "":
+         ct.tail[stmtsIdx] = newStmtList(ct.docsNode, result, tmp)
+      else:
+         ct.tail[stmtsIdx] = newStmtList(result, tmp)
       result = ct.tail
    else:
+      if ct.kind != EntityKind.blocklike:
+         result.docs2body(ct.docsNode)
       result.add ct.tail
 
       if ct.kind == EntityKind.blocklike:
