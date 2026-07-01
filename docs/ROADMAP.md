@@ -163,10 +163,16 @@ Chaque phase = 1 PR sur le fork, gate `/verify` (CI verte + `accuratesums` compi
 - [x] Tester sur C/C++/JS (refc + orc+deepcopy). Tous verts, cas de violation inclus.
 - **Vérif** : old values corrects sur C/C++/JS (orc avec `--deepcopy:on`, refc sans flag) pour proc/itérateur/boucle ; `nimble test` vert (6 fichiers) ; pas de régression isqrt/tfunc/tdoc.
 
-### Phase F — Issue #14 (optionnel) : messages de défaut avec valeurs runtime
-- [ ] Étendre `messages.nim`/`contractConds.nim` pour afficher les valeurs des variables à l'exécution.
-- [ ] Tests de messages.
-- **Vérif** : messages plus explicites, tests verts.
+### Phase F — Issue #14 : messages de défaut avec valeurs runtime (résolu)
+- Constat (#14) : à la violation d'un contrat, seuls l'expression source et la ligne étaient affichées ; aucune valeur runtime, ce qui compliquait le debug (notamment des boucles).
+- Correctif (`contractConds.nim`) : pour une condition qui est une **comparaison binaire au premier niveau** (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `notin`, `is`, `isnot`, `of`, éventuellement parenthésée), le message de défaut se voit ajouter les valeurs runtime des deux opérandes : ``broke 'result == `x` + 1' ... [result=5, `x` + 1=6]``.
+  - Chaque opérande est évalué via ``when compiles($x): $x else: "<no $"`` : les types sans ``$`` n'empêchent pas la compilation (affichage ``<no $>``).
+  - ``and``/``or`` et les clauses non-comparaison ne sont pas instrumentés : le côté fautif d'un ``and`` est ambigu, afficher des valeurs serait trompeur ; ces clauses gardent le message de base (qui lève toujours correctement).
+  - Le mécanisme d'old values (`` `x` ``) reste compatible : les opérandes old-value sont affichés avec leur valeur capturée (ex. `` `x` + 1=6``).
+- [x] TDD : `tests/tmsg.nim` (postcondition, précondition, invariant de boucle, type sans ``$``, clause non-comparaison).
+- [x] Multi-backend : C, C++, JS (orc+deepcopy + refc) — 5/5 verts.
+- **Vérif** : messages plus explicites avec valeurs runtime ; pas de régression (`nimble test` vert sur 7 fichiers, `explainContracts` et release inchangés).
+- **Reste (futur)** : le « contexte » optionnel évoqué par #14 (ex. compteur de boucle passé alongside) n'est pas implémenté — scope plus large, design séparé.
 
 ### Phase G (future, hors périmètre immédiat) — #16 DrNim, #4 static verification
 - Recherche / design séparé. Pas dans ce cycle.
