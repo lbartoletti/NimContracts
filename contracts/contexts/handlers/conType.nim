@@ -68,32 +68,91 @@ proc blockStatements(code: NimNode): NimNode =
   if code.kind == nnkStmtList: code
   else: code.findChild(it.kind == nnkStmtList)
 
+proc parentTypeOf(td: NimNode): string =
+  ## The parent type name from ``type T = object of Parent`` (Phase I inheritance),
+  ## or ``""`` when there is no parent. The parent lives in the ``nnkObjectTy``'s
+  ## ``nnkOfInherit`` child (verified on Nim 2.2.10: ``ObjectTy =
+  ## [nnkEmpty (pragmas), nnkOfInherit[parent], nnkRecList]``). A complex parent
+  ## expression (generics, qualified name) yields a string that will not match a
+  ## same-block type name, so inheritance is not applied -- matching is by name
+  ## and same-block only (documented limitation).
+  result = ""
+  if td.kind != nnkTypeDef: return
+  if td.len < 3: return
+  let obj = td[2]
+  if obj.kind != nnkObjectTy: return
+  if obj.len < 2: return
+  let inh = obj[1]
+  if inh.kind != nnkOfInherit: return
+  if inh.len < 1: return
+  result = $inh[0]  # ident/sym name; complex exprs give a non-matching repr
+
+proc effectiveInvariant(t: string,
+                        ownFields: Table[string, seq[string]],
+                        parentOf: Table[string, string],
+                        ownInvBody: Table[string, NimNode]): TypeInvariant =
+  ## The inherited+own invariant for type ``t``: walk the parent chain root-first,
+  ## conjoining (AND) each ancestor's invariant that declares one and unioning
+  ## their fields (so ``rewriteFields`` can rewrite every field referenced in the
+  ## combined body). A type with no own invariant but an invariant-bearing
+  ## ancestor still gets a result (it inherits the ancestor's invariant).
+  result = (fields: @[], body: nil)
+  var chain: seq[string] = @[t]
+  var cur = t
+  var seen: seq[string] = @[t]  # guard against cycles in the parent map
+  while parentOf.hasKey(cur):
+    cur = parentOf[cur]
+    if cur in seen: break
+    seen.add(cur)
+    chain.add(cur)
+  var body: NimNode = nil
+  var fields: seq[string] = @[]
+  for i in countdown(chain.len - 1, 0):  # root first -> parent AND child
+    let name = chain[i]
+    if ownInvBody.hasKey(name):
+      let b = ownInvBody[name]
+      body = if body == nil: b else: infix(body, "and", b)
+      if ownFields.hasKey(name):
+        for f in ownFields[name]:
+          if f notin fields: fields.add(f)
+  result = (fields, body)
+
 proc collectTypeInvariants(code: NimNode): Table[string, TypeInvariant] =
   ## Walk the top-level statement list of a ``contractual`` block, pairing
   ## ``type T = object ...`` declarations with their ``invariant(T): ...``
-  ## calls. Both must live in the same block (documented limitation).
+  ## calls. Both must live in the same block (documented limitation). A subtype
+  ## ``object of Parent`` inherits the parent's invariant (Phase I): the
+  ## effective invariant is the parent's conjoined with the child's, and a
+  ## subtype with no own invariant still inherits the parent's.
   result = initTable[string, TypeInvariant]()
   let stmts = blockStatements(code)
   if stmts == nil: return
-  # field lists keyed by type name, gathered from type declarations
-  var fieldsByName = initTable[string, seq[string]]()
-  # invariant bodies keyed by type name, gathered from invariant(T) calls
-  var bodyByName = initTable[string, NimNode]()
+  var ownFields = initTable[string, seq[string]]()
+  var parentOf = initTable[string, string]()
+  var ownInvBody = initTable[string, NimNode]()
   for child in stmts.children:
     if child.kind == nnkTypeSection:
       for td in child.children:
         if td.kind == nnkTypeDef:
           let nm = td.typeNameOf
           if nm.len > 0:
-            fieldsByName[nm] = td.typeFields
+            ownFields[nm] = td.typeFields
+            let parent = td.parentTypeOf
+            if parent.len > 0:
+              parentOf[nm] = parent
     elif child.isTypeInvariantCall:
       let nm = $child[1]
-      bodyByName[nm] = child[2]
-  for nm, body in bodyByName:
-    if not fieldsByName.hasKey(nm):
+      ownInvBody[nm] = child[2]
+  # an invariant(T) with no matching type decl is an error (unchanged).
+  for nm, body in ownInvBody:
+    if not ownFields.hasKey(nm):
       error("type invariant for '" & nm &
         "' but no 'type " & nm & " = object' declared in this contractual block")
-    result[nm] = (fields: fieldsByName[nm], body: body)
+  # effective invariant for every declared type that has one (own or inherited).
+  for nm in ownFields.keys:
+    let ti = nm.effectiveInvariant(ownFields, parentOf, ownInvBody)
+    if ti.body != nil:
+      result[nm] = ti
 
 proc stripTypeInvariantCalls(code: NimNode) =
   ## Remove top-level ``invariant(T): ...`` calls from a ``contractual`` block
