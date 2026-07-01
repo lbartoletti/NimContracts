@@ -6,10 +6,18 @@ proc loopContract(this: NimNode): NimNode =
    contextHandle(this, @ContractKeywordsIter) do (it: Context):
       if it.inv != nil:
          let boundedFlag = boundedFlagDecl()
+         let counterDecl = iterCounterDecl()
+         let counterSym = counterDecl.getCounterSym
          let oldValuesDecl = getOldValues(it.inv).reduceOldValues
          it.inv = contractInstance(
-           ident(LoopInvariantDefect.name), it.inv).
+           ident(LoopInvariantDefect.name), it.inv,
+           counterCtxMsg(counterSym)).
            markBoundageDependent(boundedFlag.getFlagSym)
+         # Counter lives in ``it.head`` (before the loop, unwrapped) and is
+         # incremented at the start of each iteration, before the invariant
+         # check, so a violation reports the iteration it occurred on.
+         it.head.add counterDecl
+         it.impl.add incCounter(counterSym)
          it.impl.add it.inv
          if oldValuesDecl != nil:
             # Declarations live in ``it.head`` (emitted before the loop,
