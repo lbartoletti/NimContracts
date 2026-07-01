@@ -7,10 +7,6 @@ let
     "keyword '$1' used outside 'contractual' block" ## \
     ## string to show when contractual keyword is present
     ## outside ``contractual`` block
-  ErrMsgBodyNotFound {.compileTime.} =
-    "no '$1' part present for contractual $$1" % $keyImpl ## \
-    ## string to show when ``body`` part is not present
-    ## for a contractual entity
   ErrMsgChildNotContractBlock {.compileTime.} =
     "contractual $1 contains child '$2' which is not contract block" ## \
     ## string to show when contractual callable has
