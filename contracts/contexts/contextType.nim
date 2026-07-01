@@ -56,6 +56,9 @@ type Context = ref object
    olds: NimNode      # old/previous values
    typeInvEntry: NimNode  # type-invariant conditions checked at entry (nil if none)
    typeInvExit: NimNode   # type-invariant conditions checked at exit (nil if none)
+   throws: seq[(NimNode, NimNode)]  # exception contracts ``throw(E): cond``
+     ## (exception type node, condition StmtList), collected by ``conProc`` and
+     ## wrapped around the body as ``try/except`` by ``handle``. Empty when none.
 
 
 # forward-declaration
