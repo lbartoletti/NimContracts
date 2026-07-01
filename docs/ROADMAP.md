@@ -153,12 +153,15 @@ Chaque phase = 1 PR sur le fork, gate `/verify` (CI verte + `accuratesums` compi
 - Correctif : `handleContext.nim` rend le result implicite explicite (`result = expr`) quand une postcondition est présente et la routine possède un `result`, uniquement pour des kinds d'expression non-ambigus (whitelist). Conservateur : statements et `result =` déjà explicites sont inchangés. En release (`ct.post == nil`), aucune transformation.
 - **Vérif** : `isqrt.nim` vert en JS (6/6), `tfunc.nim` vert en JS/C++/C, release vert sur C/JS.
 
-### Phase E2 — Old-value (`` `old ``) sous `--mm:orc` (découvert en Phase C)
-- Constat : sous `--mm:orc` (défaut Nim 2.x), le mécanisme d'old values repose sur `system.deepCopy` qui (a) exige `--deepcopy:on` pour compiler (erreur sinon) et (b) est **buggy à l'exécution** sous orc — vérifié sur `proc inc(x): ensure result == `x` + 1` (la postcondition casse) et sur les invariants d'itérateur avec `` `yielded` ``. Affecte procs ET itérateurs/boucles.
-- [ ] Reproduire en TDD : test `tests/toldvalue.nim` (proc + iterator avec `` `old ``, échoue sous orc sans `--deepcopy:on`, et/ou casse à l'exécution avec).
-- [ ] Décider : soit documenter l'exigence `--deepcopy:on` + corriger le bug runtime, soit remplacer `deepCopy` par une copie adaptée au type (valeur vs ref) pour éviter la dépendance sous orc.
-- [ ] Tester sur C/C++/JS.
-- **Vérif** : old values corrects sous orc défaut (sans flag) sur les backends prioritaires.
+### Phase E2 — Old-value (`` `old ``) : bugs runtime multi-contexte (découvert en Phase C, résolu)
+- Constat initial : sous `--mm:orc` (défaut Nim 2.x), le mécanisme d'old values repose sur `system.deepCopy` qui exige `--deepcopy:on` pour compiler. En plus de cette exigence de compilation, trois bugs runtime distincts ont été trouvés, affectant **tous les contextes** (proc, itérateur, boucle) et **tous les memory managers** (pas seulement orc) :
+  1. **Proc — old value déclarée mais jamais assignée** (`handleContext.nim`) : `ct.olds` était calculé *après* `ct.handler()`. Or `conProc` ne transforme `var `x`: type(x)` en `let `x` = deepCopy(x)` que si `it.olds != nil` — donc la transformation ne se déclenchait jamais, l'old value restait à zéro, et la postcondition cassait même pour une routine correcte. **Tous backends, tous MM.** Correctif : préparer `ct.olds` *avant* `ct.handler()` (dans un `ghost do`).
+  2. **Itérateur/boucle — old value non capturée sur JS** (`oldValueBinding.nim`) : `updateOldValues` utilisait la forme deux-arguments `deepCopy(name, value)` (une instruction). Le polyfill JS `__native_deepCopy(from, to)` ne peut pas muter un `var` primitif via la forme deux-arguments (les primitives JS sont pass-by-value), donc l'old value restait à zéro côté JS (violations non détectées). **JS seulement.** Correctif : forme un-argument `name = deepCopy(value)` (comme `conProc`), qui marche sur tous les backends.
+  3. **Boucle — old value ne compile pas** (`conLoop.nim`) : les déclarations `var `...`: type(...)` et le flag `boundedYet` étaient placées dans `it.pre` ; `handle` wrappe `it.pre` comme précondition (`if not (pre): raise`), donc `not` s'appliquait à une déclaration `var` → erreur de type. **Tous backends.** Correctif : placer ces déclarations dans `it.head` (émises avant la boucle, non wrappées).
+- Décision : **documenter l'exigence `--deepcopy:on`** (ajouté à la tâche `tests` du `contracts.nimble`) + **corriger les trois bugs runtime**. Pas de remplacement de `deepCopy` (le mécanisme existant est correct une fois les bugs fixés ; `deepCopy` reste nécessaire pour les types ref/seq).
+- [x] Reproduire en TDD : `tests/toldvalue.nim` (proc postcondition), `tests/titer.nim` (itérateur `` `yielded` ``), `tests/tloop.nim` (boucle `` `b - a` ``).
+- [x] Tester sur C/C++/JS (refc + orc+deepcopy). Tous verts, cas de violation inclus.
+- **Vérif** : old values corrects sur C/C++/JS (orc avec `--deepcopy:on`, refc sans flag) pour proc/itérateur/boucle ; `nimble test` vert (6 fichiers) ; pas de régression isqrt/tfunc/tdoc.
 
 ### Phase F — Issue #14 (optionnel) : messages de défaut avec valeurs runtime
 - [ ] Étendre `messages.nim`/`contractConds.nim` pour afficher les valeurs des variables à l'exécution.
