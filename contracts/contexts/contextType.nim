@@ -62,7 +62,7 @@ proc findDocs(stmts: NimNode): NimNode =
        docs.add child.strVal
        docs.add "\n"
    if docs != "":
-     docs.delete(docs.len-1, docs.len-1)  # delete last \n
+     docs.delete(docs.len-1 .. docs.len-1)  # delete last \n
    result = newCommentStmtNode(docs)
 
 proc findSection(stmts: NimNode, keyword: Keyword): NimNode =
