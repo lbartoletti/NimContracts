@@ -147,10 +147,11 @@ Chaque phase = 1 PR sur le fork, gate `/verify` (CI verte + `accuratesums` compi
 - [ ] Tester la génération de docs.
 - **Vérif** : `nim doc` produit les docs pour les procs avec `body:`.
 
-### Phase E — Backend JS : précision isqrt (si confirmé)
-- [ ] Déterminer si l'échec « exact squares » vient du test (`toBiggestFloat/sqrt/floor`) ou de la bibliothèque.
-- [ ] Si test : corriger le test pour la portabilité numérique. Si bibliothèque : corriger.
-- **Vérif** : `isqrt.nim` vert en JS.
+### Phase E — Backend JS : postconditions + body expression (résolu)
+- Constat initial supposé : échec « exact squares » = précision flottante de `Math.sqrt`. **Faux** après investigation.
+- Cause racine réelle : bug de codegen **Nim JS** (classe #11354 / #19270) — quand une routine a un `defer` qui référence `result` (comment NimContracts émet les postconditions) ET un body en expression (ex. `body: (T)(...)`), le backend JS n'assigne pas l'expression à `result` avant le `defer` ; la postcondition voit `result = 0`. Reproduit sans la macro. `try/finally` a le même défaut. Affecte procs/funcs/converter/method ; pas de `result` côté itérateurs.
+- Correctif : `handleContext.nim` rend le result implicite explicite (`result = expr`) quand une postcondition est présente et la routine possède un `result`, uniquement pour des kinds d'expression non-ambigus (whitelist). Conservateur : statements et `result =` déjà explicites sont inchangés. En release (`ct.post == nil`), aucune transformation.
+- **Vérif** : `isqrt.nim` vert en JS (6/6), `tfunc.nim` vert en JS/C++/C, release vert sur C/JS.
 
 ### Phase E2 — Old-value (`` `old ``) sous `--mm:orc` (découvert en Phase C)
 - Constat : sous `--mm:orc` (défaut Nim 2.x), le mécanisme d'old values repose sur `system.deepCopy` qui (a) exige `--deepcopy:on` pour compiler (erreur sinon) et (b) est **buggy à l'exécution** sous orc — vérifié sur `proc inc(x): ensure result == `x` + 1` (la postcondition casse) et sur les invariants d'itérateur avec `` `yielded` ``. Affecte procs ET itérateurs/boucles.
