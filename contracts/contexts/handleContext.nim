@@ -38,6 +38,18 @@ proc routineHasResult(ct: Context): bool =
 
 proc handle(ct: Context, handler: proc(ct: Context) {.closure.}): NimNode =
    ct.explainContractBefore()
+
+   ghost do:
+      # Prepare old values before running the handler so that the handler
+      # (e.g. ``conProc``) can rewrite the ``var `x`: type(x)`` declaration
+      # into ``let `x` = deepCopy(x)``. Without this, the old value was
+      # declared but never assigned, so postconditions saw the zero/default
+      # value and broke even for correct routines (every memory manager).
+      if ct.post != nil:
+         ct.olds = getOldValues(ct.post).reduceOldValues
+   do:
+      discard
+
    ct.handler()  # notice invariant MUST be included in impl!
 
    result = newStmtList(ct.head)
@@ -49,11 +61,9 @@ proc handle(ct: Context, handler: proc(ct: Context) {.closure.}): NimNode =
            ident(PreConditionDefect.name), ct.pre)
 
       if ct.post != nil:
-         let preparationNode = getOldValues(ct.post).reduceOldValues
          let postCondNode = contractInstance(
            ident(PostConditionDefect.name), ct.post)
          ct.post = newTree(nnkDefer, postCondNode)
-         ct.olds = preparationNode
 
       if ct.olds != nil:
          result.add ct.olds
