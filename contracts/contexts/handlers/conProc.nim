@@ -1,10 +1,17 @@
-
 #
 # Procedures and converters
 #
 
-proc proceduralContract(thisNode: NimNode): NimNode =
-  ## Handles contracts for procedures and converters.
+proc proceduralContract(thisNode: NimNode,
+                        invs: Table[string, TypeInvariant]): NimNode =
+  ## Handles contracts for procedures, converters, methods and funcs.
+  ##
+  ## Also injects type-invariant checks (Phase H) for parameters and the
+  ## return type whose type matches a type invariant declared in the same
+  ## ``contractual`` block:
+  ##   - ``var T`` parameter -> invariant checked at entry AND at exit (defer)
+  ##   - ``T`` value parameter -> invariant checked at entry only
+  ##   - return type ``T``    -> invariant checked at exit (defer) on ``result``
   contextHandle(thisNode, @ContractKeywordsProc) do (it: Context):
     if it.olds != nil:
       if it.olds.kind == nnkVarSection:
@@ -17,3 +24,40 @@ proc proceduralContract(thisNode: NimNode): NimNode =
           let new_section = newIdentDefs(name, newEmptyNode(), impl)
           new_olds.add new_section
         it.olds = new_olds
+
+    # Type invariants: derive entry/exit condition lists from the signature.
+    # ``invs`` and ``thisNode`` are captured from the enclosing proc scope.
+    if invs.len == 0:
+      return
+    var fp: NimNode = nil
+    for c in thisNode.children:
+      if c.kind == nnkFormalParams:
+        fp = c
+        break
+    if fp == nil:
+      return
+
+    # Return type ``T`` -> exit check on ``result`` (covers constructors).
+    if fp[0].kind == nnkIdent and ($fp[0]) in invs:
+      let ti = invs[($fp[0])]
+      if it.typeInvExit == nil: it.typeInvExit = newStmtList()
+      it.typeInvExit.add rewriteFields(ti.body, ident"result", ti.fields)
+
+    # Parameters: ``var T`` -> entry + exit; ``T`` value -> entry only.
+    for i in 1 ..< fp.len:
+      let defs = fp[i]
+      if defs.kind != nnkIdentDefs: continue
+      if defs.len < 3: continue
+      let typeNode = defs[defs.len - 2]
+      let isVar = typeNode.kind == nnkVarTy
+      let typeName = if isVar: ($typeNode[0]) else: ($typeNode)
+      if typeName notin invs: continue
+      let ti = invs[typeName]
+      for j in 0 ..< defs.len - 2:
+        let name0 = defs[j]
+        if name0.kind notin {nnkIdent, nnkSym}: continue
+        if it.typeInvEntry == nil: it.typeInvEntry = newStmtList()
+        it.typeInvEntry.add rewriteFields(ti.body, name0, ti.fields)
+        if isVar:
+          if it.typeInvExit == nil: it.typeInvExit = newStmtList()
+          it.typeInvExit.add rewriteFields(ti.body, name0, ti.fields)
