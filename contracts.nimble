@@ -22,6 +22,7 @@ task tests, "run tests":
   --linetrace: on
   --debuginfo
   --define:"explainContracts:0"
+  --deepcopy:on
   --path: "."
   --run
   var dir_list = @["tests"]
