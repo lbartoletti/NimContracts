@@ -1,6 +1,62 @@
 #
 # Contract assert-like checks making
 #
+proc strConcat(a, b: NimNode): NimNode {.compileTime.} =
+  ## ``a & b`` as an infix node (resolves to the string ``&`` at the call
+  ## site, which is available without an explicit ``strutils`` import).
+  newNimNode(nnkInfix).add(ident"&", a, b)
+
+proc isComparisonInfix(n: NimNode): bool {.compileTime.} =
+  ## Whether ``n`` is a binary comparison (``==``, ``!=``, ``<``, ``<=``,
+  ## ``>``, ``>=``, ``in``, ``notin``, ``is``, ``isnot``, ``of``). Used to
+  ## decide whether operand values can be shown unambiguously in the defect
+  ## message. ``and``/``or`` and other shapes are intentionally excluded: the
+  ## failing side of an ``and`` is unknown, so values would mislead.
+  if n.kind != nnkInfix: return false
+  if n[0].kind notin {nnkIdent, nnkSym}: return false
+  const ops = ["==", "!=", "<", "<=", ">", ">=", "in", "notin", "is", "isnot",
+    "of"]
+  result = ($n[0]).normalize in ops
+
+proc unwrapPar(n: NimNode): NimNode {.compileTime.} =
+  ## Peel a single parenthesisation: ``(a < b)`` -> ``a < b``.
+  result = n
+  if result.kind == nnkPar and result.len == 1:
+    result = result[0]
+
+proc dollarWhen(x: NimNode): NimNode {.compileTime.} =
+  ## ``when compiles($x): $x else: "<no $"`` as a value expression. Lets a
+  ## contract show the runtime value of an operand when its type has a ``$``,
+  ## and fall back to ``"<no $"`` otherwise — so types without a ``$`` do not
+  ## break the contract's compilation.
+  let dollarX = newNimNode(nnkPrefix).add(ident"$", x)
+  result = newNimNode(nnkWhenStmt).add(
+    newNimNode(nnkElifBranch).add(newCall(ident"compiles", dollarX), dollarX),
+    newNimNode(nnkElse).add(newStrLitNode("<no $>")))
+
+proc operandName(x: NimNode): NimNode {.compileTime.} =
+  ## A string literal of the operand's source text (``$x.toStrLit``), with
+  ## newlines flattened so the message stays on one line.
+  newLit(($x.toStrLit).unindent(60).replace("\n", " "))
+
+proc valuesMsg(cond: NimNode): NimNode {.compileTime.} =
+  ## Runtime string of the operands' values for a top-level comparison, else
+  ## an empty string literal. Appended to the defect message so a violated
+  ## ``result == `x` + 1`` reports e.g. `` [result=5, `x` + 1=6]``. Each
+  ## operand's ``$`` is guarded by ``compiles`` (see ``dollarWhen``).
+  let n = unwrapPar(cond)
+  if not n.isComparisonInfix:
+    return newStrLitNode("")
+  let lhs = n[1]
+  let rhs = n[2]
+  let parts = [
+    newStrLitNode(" ["), operandName(lhs), newStrLitNode("="), dollarWhen(lhs),
+    newStrLitNode(", "), operandName(rhs), newStrLitNode("="), dollarWhen(rhs),
+    newStrLitNode("]")]
+  result = parts[0]
+  for i in 1 ..< parts.len:
+    result = strConcat(result, parts[i])
+
 proc contractInstance(exceptionName, code: NimNode): NimNode =
    ## Makes a list of simple assert-like contracts.
    if (code.len == 0):
@@ -10,13 +66,14 @@ proc contractInstance(exceptionName, code: NimNode): NimNode =
 
       for cond in code:
          let newCond = cond.oldValToIdent
-         let strRepr = ContractViolatedStr %
+         let baseStr = ContractViolatedStr %
             [($cond.toStrLit).unindent(60).replace("\n", " "),
             cond.lineinfo]
-
-         template raiseImpl(ex, msg): untyped =
-            raise newException(ex, msg)
-         let sig = getAst(raiseImpl(exceptionName, strRepr))
+         # The defect message is the base text plus the runtime values of the
+         # operands (issue #14): ``broke '...' at ... [lhs=<v>, rhs=<v>]``.
+         let msg = strConcat(newLit(baseStr), valuesMsg(newCond))
+         let sig = newNimNode(nnkRaiseStmt).add(
+            newCall(ident"newException", exceptionName, msg))
 
          # default 'true' in if-s and when-s
          if (cond.kind == nnkIfStmt or
