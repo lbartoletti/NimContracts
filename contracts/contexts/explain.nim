@@ -1,4 +1,3 @@
-import strutils
 import sequtils
 
 
@@ -47,9 +46,9 @@ proc `$`(csi: ContractSectionInfo, alwaysView = true): string =
   else:
      var comm = csi.comment.repr
      if comm[2] == ' ':
-        comm.delete(0, 2)
+        comm.delete(0 .. 2)
      else:
-        comm.delete(0, 1)
+        comm.delete(0 .. 1)
      result = "$1:\n$2".format(csi.key.docName,
                                comm.indent(ExplainIndent))
 
