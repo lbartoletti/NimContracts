@@ -65,14 +65,29 @@ proc handle(ct: Context, handler: proc(ct: Context) {.closure.}): NimNode =
            ident(PostConditionDefect.name), ct.post)
          ct.post = newTree(nnkDefer, postCondNode)
 
+      if ct.typeInvEntry != nil:
+         ct.typeInvEntry = contractInstance(
+           ident(InvariantDefect.name), ct.typeInvEntry)
+
+      if ct.typeInvExit != nil:
+         let typeInvExitNode = contractInstance(
+           ident(InvariantDefect.name), ct.typeInvExit)
+         ct.typeInvExit = newTree(nnkDefer, typeInvExitNode)
+
       if ct.olds != nil:
          result.add ct.olds
 
       if ct.pre != nil:
          result.add ct.pre
 
+      if ct.typeInvEntry != nil:
+         result.add ct.typeInvEntry
+
       if ct.post != nil:  # using defer
          result.add ct.post
+
+      if ct.typeInvExit != nil:  # using defer
+         result.add ct.typeInvExit
    do:
       if ct.olds != nil:
          result.add ct.olds
@@ -86,11 +101,13 @@ proc handle(ct: Context, handler: proc(ct: Context) {.closure.}): NimNode =
 
    if ct.kind == EntityKind.declaration:
       var tmp = ct.tail[stmtsIdx]
-      # Postconditions run via `defer`; on the JS backend a `defer` that
-      # references `result` combined with an expression body leaves `result`
-      # unassigned (Nim #11354/#19270). Make the implicit result explicit so
-      # postconditions see the real return value on every backend.
-      if ct.post != nil and ct.routineHasResult:
+      # Postconditions and type-invariant exit checks run via `defer`; on the
+      # JS backend a `defer` that references `result` combined with an
+      # expression body leaves `result` unassigned (Nim #11354/#19270). Make
+      # the implicit result explicit so the deferred checks see the real return
+      # value on every backend. Triggered by either a postcondition or a
+      # type-invariant exit check on ``result`` (return type ``T``).
+      if (ct.post != nil or ct.typeInvExit != nil) and ct.routineHasResult:
          tmp = explicitResultBody(tmp)
       # Place the doc comment as the first child of the routine body so that
       # ``nim doc`` recognises it as the symbol documentation. Nesting it
