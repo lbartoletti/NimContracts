@@ -83,15 +83,17 @@ Audit des concepts DbC canoniques (Hoare/Meyer, style Eiffel) vs ce que NimContr
 | Contrôles runtime + messages d'erreur clairs | ✅ | `contractConds.nim` + defects (`Defect`) |
 | Désactivation en release / assertions off | ✅ | `ghostCode.nim` (`not defined(release) and compileOption("assertions")`) |
 | Génération de docs (contrats intégrés à la signature) | ✅ (bug #20) | `conProc.nim` (doc comment perdu avec `body:`) |
-| **Invariants de type / objet** (invariant de classe) | ✅ | **Implémenté (Phase H)** — `invariant(T):` + auto-attach aux routines du bloc (`var T`→entrée+sortie, `T` valeur→entrée, retour `T`→sortie). Limitation : matching par nom, même bloc, pas d'héritage (Phase I). |
-| **Règles d'héritage** (sous-type : affaiblir `require`, renforcer `ensure` ; héritage d'invariant) | ❌ | Planifié, manuel pour l'instant (README OO : « user should follow them manually »). |
-| **Contrats d'exception** (conditions de levée d'exception, `ensure`-on-throw) | ❌ | Futur (README *Exception awareness*). |
+| **Invariants de type / objet** (invariant de classe) | ✅ | **Implémenté (Phase H)** — `invariant(T):` + auto-attach aux routines du bloc (`var T`→entrée+sortie, `T` valeur→entrée, retour `T`→sortie). **Héritage implémenté (Phase I)** : `object of Parent` conjoint l'invariant du parent (AND) + union des champs ; un sous-type sans invariant propre hérite. Limitation : matching par nom, même bloc. |
+| **Règles d'héritage** (sous-type : affaiblir `require`, renforcer `ensure`) | ❌ | **Futur / manuel** — Nim n'a pas de liaison de routine hors `method` (fragile, peu utilisé). L'**héritage d'invariant** est résolu (Phase I) ; l'héritage de pre/post-conditions reste manuel. |
+| **Contrats d'exception** (conditions de levée d'exception, `ensure`-on-throw) | ✅ | **Implémenté (Phase I)** — `throw(E): cond` : si `E` s'échappe, `cond` doit tenir (sinon `ExceptionContractDefect`), sinon `E` est re-levée. Wrap du body en `try/except` (une branche par clause, ordre = spécificité). `proc`/`func`/`method`/`converter`. Limitations : pas de `old`, pas d'itérateurs/boucles. |
 
-**Bilan** : le cœur DbC (pre/post/invariants de boucle, old, quantificateurs, checks runtime, release, docs, **invariants de type**) est **présent et fonctionnel**. Deux concepts canoniques restent futurs : règles d'héritage, contrats d'exception.
+**Bilan** : le cœur DbC (pre/post/invariants de boucle, old, quantificateurs, checks runtime, release, docs, **invariants de type**, **héritage d'invariant**, **contrats d'exception**) est **présent et fonctionnel**. Reste futur : l'héritage des pre/post-conditions (manuel, faible valeur en Nim).
 
 **Décision de périmètre** :
-- **Invariants de type/objet** → **résolu (Phase H)** : `invariant(T):` + auto-attach aux routines du bloc. Limitations documentées (matching par nom, même bloc, pas d'héritage).
-- **Règles d'héritage** + **contrats d'exception** → laissés en futur (scope large, dépend du contexte `type` et de décisions de design). Documentés ici pour traçabilité.
+- **Invariants de type/objet** → **résolu (Phase H)** : `invariant(T):` + auto-attach aux routines du bloc. Limitations documentées (matching par nom, même bloc).
+- **Héritage d'invariant de type** → **résolu (Phase I)** : conjonction parent AND enfant, union des champs, héritage des sous-types sans invariant propre.
+- **Contrats d'exception** → **résolu (Phase I)** : `throw(E): cond`, wrap `try/except`.
+- **Héritage des pre/post-conditions** → laissé en futur / manuel (Nim n'a pas de liaison de routine hors `method` : fragile, faible valeur). Documenté.
 
 ### Décision incrémental vs réécriture (par sous-système)
 - **conIter.nim (#23)** : **réécriture ciblée** du handler itérateur (transformation `yield`/`return`→`break` mal formée). Pas de réécriture globale : le moteur `contextHandle` reste.
@@ -201,8 +203,20 @@ Chaque phase = 1 PR sur le fork, gate `/verify` (CI verte + `accuratesums` compi
 - [x] Smoke test : `accuratesums` compile et ses tests de préconditions passent avec le fork local.
 - **Vérif** : `ttypeinv.nim` vert multi-backend ; `nimble test` vert sur 8 fichiers ; `explainContracts` et release inchangés ; `accuratesums` OK ; pas de régression.
 
-### Phase I (future) — Règles d'héritage + contrats d'exception
-- Dépend de la Phase H (contexte `type`). Design séparé. Hors cycle courant.
+### Phase I — Héritage d'invariant de type + Contrats d'exception (résolu)
+- Constat : deux concepts DbC canoniques restaient futurs (roadmap §5b, README *Object-Oriented Contracts* + *Exception awareness*) : (a) les règles d'héritage — un sous-type hérite l'invariant de son parent (conjonction) ; (b) les contrats d'exception — une condition qui doit tenir si une exception s'échappe.
+- Décision de périmètre (validée avec l'utilisateur, expert DbC) : **héritage d'invariant + contrats d'exception**. L'héritage des pre/post-conditions (require affaibli par OR, ensure renforcé par AND) est **laissé manuel/futur** : Nim n'a pas de liaison de routine hors `method` (fragile, faible valeur). Documenté.
+- **Partie A — Héritage d'invariant** (`conType.nim`) : `collectTypeInvariants` étendu — extraction du parent via `ObjectTy[1] = nnkOfInherit` (`parentTypeOf`), map `parentOf`, walk de la chaîne `T -> Parent -> …` root-first (`effectiveInvariant`) : `body = parent.body AND child.body` (conjunction), `fields = union`. `invs[T]` peuplé pour tout type à invariant-effectif non-nil **y compris les sous-types sans invariant propre** (ils héritent). `conProc.nim` inchangé (match déjà par nom, `rewriteFields` réécrit la union des champs). Multi-niveau accumule. Limite conservée : matching par nom, même bloc `contractual`.
+- **Partie B — Contrats d'exception `throw(E): cond`** (`conExc.nim` nouveau, câblé dans `conProc.nim`/`handleContext.nim`/`findCon.nim`) :
+  - `throw` n'est **pas** un mot-clé de section (plusieurs clauses possibles, `throw` non ajouté au `Keyword` enum) ; reconnu par `isThrowCall`, pre-scanné + retiré du body avant `checkContractual` (même approche que `invariant(T):`).
+  - `conProc` collecte/retire les `throw` avant le handler, stocke `it.throws`. `handle` wrappe le body en `try/except` (une branche par clause, ghost-gaté → compile away en release) : si `E` s'échappe, `contractInstance(ExceptionContractDefect, conds, ctxMsg=" (on throw of E)")` vérifie `cond` ; si faux → `ExceptionContractDefect` (remplace `E`), sinon `raise` (re-raise de `E`). Étend le déclencheur `explicitResultBody` à `or ct.throws.len > 0` (fix JS #11354/#19270 pour func/proc retournant une valeur avec body expression + `throw`). Forward decl de `wrapThrows` dans `handleContext.nim` (include order). `findCon.nim` : `error` clair si `throw` hors routine.
+  - Sémantique : `cond` évalué dans le handler `except` (params/locaux/`result` in scope, état au moment du catch). Branches matched comme un `try/except` natif → un sous-type est attrapé par la première clause ancêtre (ex. `KeyError` <: `ValueError` en Nim) — ordre à organiser du plus spécifique au moins spécifique. `old` non supporté en v1 (limitation, documenté). `throw` sur proc/func/method/converter seulement (itérateurs/boucles exclus : body déjà transformé).
+  - `ExceptionContractDefect` ajouté à `exceptions.nim` (sous-type de `ContractDefect`).
+- [x] TDD : `tests/ttypeinh.nim` (12 tests — héritage simple, sous-type sans invariant, multi-niveau, entrée/sortie, constructeur), `tests/tthrow.nim` (11 tests — cond vraie/fausse, état `var` au raise, multi-branches, exception non couverte, message+valeurs runtime, expr body, func, method).
+- [x] Multi-backend : C, C++, JS (orc+deepcopy) + refc — tous verts pour `ttypeinh.nim` et `tthrow.nim`.
+- [x] Release : `throw` compile away (`nim c -d:release tests/tthrow.nim`). `explainContracts` : pas de crash.
+- [x] Smoke test : `accuratesums` compile et ses tests (EFT) passent avec le fork local (pas de régression API publique).
+- **Vérif** : `ttypeinh.nim` + `tthrow.nim` verts multi-backend ; `nimble test` vert sur 10 fichiers ; `explainContracts` et release inchangés ; `accuratesums` OK ; pas de régression.
 
 ## 8. Critères d'acceptation globaux
 - `nimble test` vert ; CI verte sur Nim 2.x × {C, C++, JS, wasm}.

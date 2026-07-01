@@ -137,6 +137,11 @@ used in ``contractual``. Its usage discouraged if any other CoCo
 would do as its less descriptive and have no additional rules to it
 but for the assertion.
 
+Inside a routine, ``throw(E): cond`` declares an exception contract (see
+[Exception contracts](#exception-contracts)): it is not a section keyword
+(several may appear, alongside `require`/`ensure`/`body`); it states that
+if `E` escapes, `cond` must hold.
+
 ## Other features
 This module also includes a few non-context tools:
 - ``ghost`` makes a block of code active only when contracts are turned on
@@ -205,28 +210,24 @@ backend just like on C or C++ ones.
 
 
 ## Future
-### Exception awareness
-As for now, contracts cannot refer to exceptions, although it is planned
-for future versions to enable such a feature. In core Nim, it is possible
-to inform about what types of exceptions can be throw in the callable.
-However, there is no possibility to express what conditions should be
-met for these exceptions to be thrown. Additionally, it should be possible
-to specify what conditions will be true if an exception raises (notice they
-are not necessarily the same conditions).
-
 ### Object-Oriented Contracts
 The `type` context is now supported for **type invariants** (see
-[Type invariants](#type-invariants)). The remaining object-oriented rules
-(inheritance: a subtype may weaken `require`, must strengthen `ensure`, and
-inherits the type invariant; exception contracts) are still future work —
-for now, the user should follow them manually.
+[Type invariants](#type-invariants)), including inheritance of invariants
+along `object of Parent` (see [Invariant inheritance](#invariant-inheritance)),
+and exception contracts are supported via `throw(E): cond` (see
+[Exception contracts](#exception-contracts)). The remaining object-oriented
+rule — a subtype may *weaken* `require` (OR) and must *strengthen* `ensure`
+(AND) — is still future work: Nim has no routine linkage outside `method`,
+so automatic pre/post-condition inheritance would be fragile and rarely
+useful. For now the user should follow it manually.
 
 |     contract   |  containing | inheritance |
 |----------------|:-----------:|:-----------:|
-| type invariant |    added    |    future   |
-|  pre-condition |    added    | alternative |
+| type invariant |    added    |    added    |
+|  pre-condition |    added    |  (manual)   |
 | loop invariant |    added    |    added    |
-| post-condition |    added    |    added    |
+| post-condition |    added    |  (manual)   |
+| exception cond. |    added    |     n/a     |
 
 
 ## Type invariants
@@ -269,8 +270,80 @@ like other contracts.
 
 **Limitations** (future work): matching is by type name (aliases and generics
 are not supported); the ``type`` and its routines must be in the same
-``contractual`` block; inheritance of invariants and subtyping rules for
-pre/post-conditions are not enforced.
+``contractual`` block; subtyping rules for pre/post-conditions are not
+enforced (see [Future](#future)). Invariant *inheritance* along
+`object of Parent` **is** supported (see [Invariant inheritance](#invariant-inheritance)).
+
+
+## Invariant inheritance
+A subtype declared with `object of Parent` inherits the parent's type
+invariant: the effective invariant of the subtype is the parent's invariant
+conjoined (logical `and`) with its own, and the field set is the union of
+both. A subtype that declares no invariant of its own still inherits the
+parent's. Both parent and child (and the routines that touch them) must live
+in the same `contractual` block.
+
+```nim
+contractual:
+  type Counter = object of RootObj
+    x, y: int
+  invariant(Counter):
+    x > 0 and y > 0
+
+  type SubCounter = object of Counter
+    z: int
+  invariant(SubCounter):
+    z > 0          # effective invariant: (x > 0 and y > 0) and (z > 0)
+
+  type Sub2 = object of Counter
+    z: int         # no own invariant -> inherits Counter's (x > 0 and y > 0)
+
+  proc setZ(v: var SubCounter; n: int) =
+    body:
+      v.z = n      # Counter's invariant checked at entry AND exit (inherited)
+```
+
+Inheritance accumulates over multiple levels (`object of SubCounter`). A
+violation of any conjoined clause raises `InvariantDefect`, like a regular
+type invariant.
+
+
+## Exception contracts
+A `throw(E): cond` clause declares that if exception `E` escapes the routine,
+`cond` must hold; otherwise `ExceptionContractDefect` is raised in its place
+(and `E` is swallowed). If `cond` holds, `E` is re-raised as-is. Several
+`throw` clauses may appear (one per exception type), producing one `except`
+branch each. `throw` is supported on `proc`, `func`, `method`, and `converter`.
+
+```nim
+contractual:
+  proc parse(s: string): int =
+    require:
+      s.len > 0
+    throw(ValueError):
+      s[0] in '0'..'9'      # if ValueError escapes, the first char must be a digit
+    body:
+      parseInt(s)
+```
+
+Semantics:
+
+- `cond` is evaluated in the `except` handler, where parameters, locals, and
+  `result` are in scope (the state at the moment `E` is caught).
+- Branches are matched like a hand-written `try/except`: an exception is
+  caught by the first `throw` clause whose type is an ancestor. Because Nim's
+  `KeyError` is a subtype of `ValueError`, a `throw(ValueError)` clause also
+  gates a `KeyError` — order them from most-specific to least-specific when
+  mixing related types.
+- A violation raises `ExceptionContractDefect` (a `Defect`, not catchable by
+  `Exception`). The message names the broken clause and, for a comparison
+  condition, the runtime operand values, suffixed ` (on throw of E)`.
+- Checks compile away in release mode, like other contracts.
+
+**Limitations** (v1): `old` (`` `x ``) is not supported in `throw` conditions
+— `cond` sees the current state only; use a `var` parameter if you need to
+observe state changes. `throw` is not supported on iterators or loops (their
+body is already rewritten for `yield`/`return`).
 
 
 

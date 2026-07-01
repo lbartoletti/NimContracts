@@ -8,3 +8,7 @@ DONE:
   * fix loop code generation bug (where code is injected)
   * add docs generation
   * add type invariants (Phase H: `invariant(T):` + auto-attach to routines)
+  * add type invariant inheritance + exception contracts (Phase I:
+    `object of Parent` inherits the parent invariant via conjunction;
+    `throw(E): cond` wraps the body in try/except, raising
+    ExceptionContractDefect when the condition fails)
