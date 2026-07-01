@@ -12,7 +12,15 @@ proc proceduralContract(thisNode: NimNode,
   ##   - ``var T`` parameter -> invariant checked at entry AND at exit (defer)
   ##   - ``T`` value parameter -> invariant checked at entry only
   ##   - return type ``T``    -> invariant checked at exit (defer) on ``result``
+  # Exception contracts (Phase I): pre-scan ``throw(E): cond`` clauses out of
+  # the body BEFORE ``contextHandle`` runs ``checkContractual`` (``throw`` is
+  # not a section keyword); store them so the handler can pass them to ``handle``
+  # which wraps the body in a try/except.
+  let throws = collectThrows(thisNode)
+  stripThrows(thisNode)
   contextHandle(thisNode, @ContractKeywordsProc) do (it: Context):
+    it.throws = throws
+
     if it.olds != nil:
       if it.olds.kind == nnkVarSection:
         let new_olds = newNimNode(nnkLetSection)

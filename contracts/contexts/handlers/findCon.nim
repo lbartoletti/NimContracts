@@ -24,6 +24,12 @@ proc findContract(thisNode: NimNode,
       hint(HintMsgCustomContractUsed % [result.lineinfo])
       result = contractInstance(
         ident(CustomContractDefect.name), result[1])
+    elif result.isThrowCall:
+      # ``throw(E): cond`` is consumed by ``conProc`` at the top of a routine
+      # body. Reaching here means it is misplaced (top-level block, nested in a
+      # non-routine construct, or in an iterator/loop -- unsupported in v1).
+      error("throw(E): cond may only be used inside a proc/func/method/converter",
+            result)
   else:
     for i in 0 .. thisNode.len - 1:
       result[i] = findContract(result[i], invs)

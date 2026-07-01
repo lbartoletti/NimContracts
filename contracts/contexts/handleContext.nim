@@ -1,3 +1,9 @@
+# Forward declaration: ``wrapThrows`` is defined in ``handlers/conExc.nim``
+# (included after this file via ``handlers``), but ``handle`` below calls it.
+# Same module via textual inclusion, so a forward decl resolves the ordering.
+proc wrapThrows(body: NimNode,
+                throws: seq[(NimNode, NimNode)]): NimNode {.compileTime.}
+
 const ExprResultKinds = {
    nnkCall, nnkCommand, nnkConv, nnkCast, nnkHiddenStdConv, nnkHiddenSubConv,
    nnkChckRange, nnkInfix, nnkPrefix, nnkPostfix, nnkDotExpr, nnkBracketExpr,
@@ -107,8 +113,20 @@ proc handle(ct: Context, handler: proc(ct: Context) {.closure.}): NimNode =
       # the implicit result explicit so the deferred checks see the real return
       # value on every backend. Triggered by either a postcondition or a
       # type-invariant exit check on ``result`` (return type ``T``).
-      if (ct.post != nil or ct.typeInvExit != nil) and ct.routineHasResult:
+      # Exception contracts (Phase I) also wrap the body in a ``try/except``;
+      # the same result-assignment hazard applies, so a ``throw`` clause on a
+      # value-returning routine with an expression body triggers this too.
+      if (ct.post != nil or ct.typeInvExit != nil or ct.throws.len > 0) and
+          ct.routineHasResult:
          tmp = explicitResultBody(tmp)
+      # Exception contracts (Phase I): wrap the body in a ``try/except`` with
+      # one branch per ``throw(E): cond``. Ghost-gated so it compiles away in
+      # release (no try/except overhead; the clauses were already stripped).
+      ghost do:
+         if ct.throws.len > 0:
+            tmp = wrapThrows(tmp, ct.throws)
+      do:
+         discard
       # Place the doc comment as the first child of the routine body so that
       # ``nim doc`` recognises it as the symbol documentation. Nesting it
       # inside ``result`` (a nested stmtList) hides it from the doc generator
