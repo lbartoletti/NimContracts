@@ -84,7 +84,6 @@ suite "defect messages show runtime values (#14)":
       check e.msg.contains("<no $>")
 
   test "non-comparison clause still raises with the bare message":
-    var flag = false
     expect PreConditionDefect:
       try:
         proc p(x: int): int {.contractual.} =
