@@ -152,6 +152,13 @@ Chaque phase = 1 PR sur le fork, gate `/verify` (CI verte + `accuratesums` compi
 - [ ] Si test : corriger le test pour la portabilité numérique. Si bibliothèque : corriger.
 - **Vérif** : `isqrt.nim` vert en JS.
 
+### Phase E2 — Old-value (`` `old ``) sous `--mm:orc` (découvert en Phase C)
+- Constat : sous `--mm:orc` (défaut Nim 2.x), le mécanisme d'old values repose sur `system.deepCopy` qui (a) exige `--deepcopy:on` pour compiler (erreur sinon) et (b) est **buggy à l'exécution** sous orc — vérifié sur `proc inc(x): ensure result == `x` + 1` (la postcondition casse) et sur les invariants d'itérateur avec `` `yielded` ``. Affecte procs ET itérateurs/boucles.
+- [ ] Reproduire en TDD : test `tests/toldvalue.nim` (proc + iterator avec `` `old ``, échoue sous orc sans `--deepcopy:on`, et/ou casse à l'exécution avec).
+- [ ] Décider : soit documenter l'exigence `--deepcopy:on` + corriger le bug runtime, soit remplacer `deepCopy` par une copie adaptée au type (valeur vs ref) pour éviter la dépendance sous orc.
+- [ ] Tester sur C/C++/JS.
+- **Vérif** : old values corrects sous orc défaut (sans flag) sur les backends prioritaires.
+
 ### Phase F — Issue #14 (optionnel) : messages de défaut avec valeurs runtime
 - [ ] Étendre `messages.nim`/`contractConds.nim` pour afficher les valeurs des variables à l'exécution.
 - [ ] Tests de messages.
