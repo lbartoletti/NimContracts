@@ -57,8 +57,41 @@ proc valuesMsg(cond: NimNode): NimNode {.compileTime.} =
   for i in 1 ..< parts.len:
     result = strConcat(result, parts[i])
 
-proc contractInstance(exceptionName, code: NimNode): NimNode =
-   ## Makes a list of simple assert-like contracts.
+proc iterCounterDecl(): NimNode {.compileTime.} =
+  ## ``var contractIterN = 0`` declaration (gensym). The iteration counter is
+  ## incremented once per loop iteration / iterator yield and shown in the
+  ## defect message of a violated loop/iterator invariant (issue #14
+  ## "context"): no DbC language has a dedicated keyword for this, so it is
+  ## instrumented automatically.
+  let sym = genSym(nskVar, "contractIterN")
+  template decl(sym) =
+    var sym = 0
+  result = getAst(decl(sym))
+  if result.kind == nnkStmtList:  # parse difference between Nim stable/devel
+    result = result[0]
+
+proc getCounterSym(decl: NimNode): NimNode =
+  ## Extracts the counter symbol from its ``var`` declaration.
+  decl.expectKind(nnkVarSection)
+  decl[0][0].expectKind({nnkIdent, nnkSym})
+  result = decl[0][0]
+
+proc incCounter(sym: NimNode): NimNode {.compileTime.} =
+  ## ``inc(sym)`` — increment the iteration counter by one.
+  result = newCall(ident"inc", sym)
+
+proc counterCtxMsg(sym: NimNode): NimNode {.compileTime.} =
+  ## ``" (iteration=" & $sym & ")"`` — the runtime context string appended to
+  ## a violated invariant's defect message.
+  result = strConcat(newStrLitNode(" (iteration="),
+    strConcat(newNimNode(nnkPrefix).add(ident"$", sym), newStrLitNode(")")))
+
+proc contractInstance(exceptionName, code: NimNode,
+                       ctxMsg: NimNode = nil): NimNode =
+   ## Makes a list of simple assert-like contracts. ``ctxMsg`` is an optional
+   ## runtime string expression appended to each defect message (used by
+   ## loop/iterator invariants to show the iteration count); ``nil`` for
+   ## proc pre/post and ``promise`` (they run once, no iteration context).
    if (code.len == 0):
       result = nil
    else:
@@ -70,8 +103,11 @@ proc contractInstance(exceptionName, code: NimNode): NimNode =
             [($cond.toStrLit).unindent(60).replace("\n", " "),
             cond.lineinfo]
          # The defect message is the base text plus the runtime values of the
-         # operands (issue #14): ``broke '...' at ... [lhs=<v>, rhs=<v>]``.
-         let msg = strConcat(newLit(baseStr), valuesMsg(newCond))
+         # operands (issue #14): ``broke '...' at ... [lhs=<v>, rhs=<v>]``,
+         # plus the optional context (iteration count) when provided.
+         var msg = strConcat(newLit(baseStr), valuesMsg(newCond))
+         if ctxMsg != nil:
+            msg = strConcat(msg, ctxMsg)
          let sig = newNimNode(nnkRaiseStmt).add(
             newCall(ident"newException", exceptionName, msg))
 
