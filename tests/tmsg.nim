@@ -96,3 +96,67 @@ suite "defect messages show runtime values (#14)":
       except PreConditionDefect as e:
         check "broke '" in e.msg
         raise
+suite "defect messages show the iteration count for invariants (#14 context)":
+  # No DbC language (Eiffel/Ada/D) has a dedicated "context" keyword; the
+  # library instruments loop/iterator invariants with an automatic iteration
+  # counter shown in the defect message, e.g. ``... (iteration=4)``.
+
+  test "loop invariant failure reports the iteration":
+    var i = 0
+    try:
+      contractual:
+        while i < 10:
+          invariant:
+            i != 3
+          body:
+            i += 1
+      fail()
+    except LoopInvariantDefect as e:
+      check e.msg.contains("iteration=")
+      # The loop invariant is checked at the END of each iteration (after the
+      # body), so the counter counts completed bodies: i goes 0->1, 1->2, 2->3
+      # (3 bodies), then `i != 3` fails on the 3rd iteration.
+      check e.msg.contains("iteration=3")
+
+  test "loop invariant failing on the first iteration reports iteration=1":
+    var i = 0
+    try:
+      contractual:
+        while i < 10:
+          invariant:
+            i > 5
+          body:
+            i += 1
+      fail()
+    except LoopInvariantDefect as e:
+      check e.msg.contains("iteration=1")
+
+  test "iterator invariant failure reports the yield count":
+    iterator bad(n: int): int {.contractual.} =
+      invariant:
+        yielded != 3
+      body:
+        for j in 1 .. n:
+          yield j
+    try:
+      for x in bad(5):
+        discard x
+      fail()
+    except LoopInvariantDefect as e:
+      # yields 1, 2, 3; the invariant `yielded != 3` fails on the 3rd yield.
+      check e.msg.contains("iteration=3")
+
+  test "iteration count is shown alongside operand values":
+    var i = 0
+    try:
+      contractual:
+        while i < 10:
+          invariant:
+            i < 3
+          body:
+            i += 1
+      fail()
+    except LoopInvariantDefect as e:
+      # Both the operand value and the iteration count should be present.
+      check "iteration=" in e.msg
+      check "=3" in e.msg  # i==3 on the 4th iteration (operand value 3)
