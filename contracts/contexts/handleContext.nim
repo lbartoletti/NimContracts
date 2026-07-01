@@ -1,3 +1,41 @@
+const ExprResultKinds = {
+   nnkCall, nnkCommand, nnkConv, nnkCast, nnkHiddenStdConv, nnkHiddenSubConv,
+   nnkChckRange, nnkInfix, nnkPrefix, nnkPostfix, nnkDotExpr, nnkBracketExpr,
+   nnkPar, nnkTupleConstr, nnkObjConstr, nnkBracket, nnkCurly,
+   nnkCurlyExpr, nnkIntLit, nnkFloatLit, nnkStrLit, nnkTripleStrLit,
+   nnkRStrLit, nnkCharLit, nnkNilLit, nnkIdent, nnkSym, nnkClosedSymChoice,
+   nnkOpenSymChoice, nnkLambda, nnkDo, nnkStmtListExpr}
+
+proc explicitResultBody(impl: NimNode): NimNode {.compileTime.} =
+   ## Work around a Nim JS-backend codegen bug: when a routine has a ``defer``
+   ## that references ``result`` and an expression-style body, the JS backend
+   ## does not assign the trailing expression to ``result`` before the ``defer``
+   ## runs, so postconditions see ``result`` as the zero/default value (Nim
+   ## issues #11354 / #19270). Since contracts emit postconditions via
+   ## ``defer``, make the implicit result explicit: ``result = expr``. Only
+   ## unambiguous expression node kinds are rewritten, so statements and
+   ## already-explicit ``result =`` assignments are left untouched.
+   result = impl
+   if impl.kind == nnkStmtList and impl.len > 0:
+      let last = impl.len - 1
+      if impl[last].kind in ExprResultKinds:
+         impl[last] = newAssignment(ident"result", impl[last])
+   elif impl.kind in ExprResultKinds:
+      result = newStmtList(newAssignment(ident"result", impl))
+
+proc routineHasResult(ct: Context): bool =
+   ## Whether the entity owns a ``result`` variable (proc/func/converter/method
+   ## returning a non-void value). Iterators, templates and macros are
+   ## excluded: they have no ``result`` even when their signature lists a type.
+   if ct.typ notin {EntityType.Procedure, EntityType.Method,
+                    EntityType.Converter}:
+      return false
+   let fp = ct.tail.findChild(it.kind == nnkFormalParams)
+   if fp == nil: return false
+   let rt = fp[0]
+   result = rt.kind != nnkEmpty and
+            not (rt.kind == nnkIdent and rt.strVal == "void")
+
 proc handle(ct: Context, handler: proc(ct: Context) {.closure.}): NimNode =
    ct.explainContractBefore()
    ct.handler()  # notice invariant MUST be included in impl!
@@ -37,7 +75,13 @@ proc handle(ct: Context, handler: proc(ct: Context) {.closure.}): NimNode =
    ct.tail[stmtsIdx] = findContract(ct.impl)
 
    if ct.kind == EntityKind.declaration:
-      let tmp = ct.tail[stmtsIdx]
+      var tmp = ct.tail[stmtsIdx]
+      # Postconditions run via `defer`; on the JS backend a `defer` that
+      # references `result` combined with an expression body leaves `result`
+      # unassigned (Nim #11354/#19270). Make the implicit result explicit so
+      # postconditions see the real return value on every backend.
+      if ct.post != nil and ct.routineHasResult:
+         tmp = explicitResultBody(tmp)
       # Place the doc comment as the first child of the routine body so that
       # ``nim doc`` recognises it as the symbol documentation. Nesting it
       # inside ``result`` (a nested stmtList) hides it from the doc generator
