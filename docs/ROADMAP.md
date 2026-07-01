@@ -172,7 +172,15 @@ Chaque phase = 1 PR sur le fork, gate `/verify` (CI verte + `accuratesums` compi
 - [x] TDD : `tests/tmsg.nim` (postcondition, précondition, invariant de boucle, type sans ``$``, clause non-comparaison).
 - [x] Multi-backend : C, C++, JS (orc+deepcopy + refc) — 5/5 verts.
 - **Vérif** : messages plus explicites avec valeurs runtime ; pas de régression (`nimble test` vert sur 7 fichiers, `explainContracts` et release inchangés).
-- **Reste (futur)** : le « contexte » optionnel évoqué par #14 (ex. compteur de boucle passé alongside) n'est pas implémenté — scope plus large, design séparé.
+
+### Phase F2 — Issue #14 « contexte » : compteur d'itération pour les invariants (résolu)
+- Constat (#14, suite) : pour un invariant de boucle/itérateur violé, le message ne disait pas **à quelle itération/yield** la violation survenait — information cruciale pour debugger une boucle.
+- Décision de design : aucun langage DbC (Eiffel, Ada, D) n'a de mot-clé dédié pour ce « contexte » ; on l'instrumente donc automatiquement (compteur auto, pas de nouveau mot-clé), conformément à la règle utilisateur « s'il y a un mot-clé on l'utilise, sinon un compteur auto ».
+- Correctif (`contractConds.nim`) : nouveau paramètre optionnel `ctxMsg` sur `contractInstance` — chaîne runtime annexée au message de défaut. Helpers `iterCounterDecl`/`getCounterSym`/`incCounter`/`counterCtxMsg` produisent un `var contractIterN = 0` (gensym), un `inc(counter)` et la chaîne `" (iteration=" & $counter & ")"`.
+- Câblage : `conLoop.nim` déclare le compteur dans `it.head` (avant la boucle) et l'incrémente + vérifie l'invariant dans `it.impl` (le `body:`, donc check en fin d'itération) ; `conIter.nim` déclare le compteur dans `decls` et l'incrémente avant l'invariant via `yield2yielded` (check par yield). Les procs pre/post et `promise` ne reçoivent pas de `ctxMsg` (exécutés une fois, pas de contexte d'itération).
+- [x] TDD : `tests/tmsg.nim` (suite « #14 context » : 4 tests — boucle 1re itération / itération N, itérateur par yield, valeurs + compteur alongside).
+- [x] Multi-backend : C, C++, JS (orc+deepcopy) + refc — tous verts.
+- **Vérif** : `iteration=N` apparaît dans le message d'invariant violé ; pas de régression (`nimble test` vert sur 7 fichiers, `explainContracts` et release inchangés).
 
 ### Phase G (future, hors périmètre immédiat) — #16 DrNim, #4 static verification
 - Recherche / design séparé. Pas dans ce cycle.
