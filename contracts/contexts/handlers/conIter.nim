@@ -63,15 +63,22 @@ proc iteratorContract(this: NimNode): NimNode =
       let oldValuesDecl = getOldValues(it.inv).reduceOldValues
       let boundedFlag = boundedFlagDecl()
       let flagSym = boundedFlag.getFlagSym
+      let counterDecl = iterCounterDecl()
+      let counterSym = counterDecl.getCounterSym
       let invariant = contractInstance(
-        ident(LoopInvariantDefect.name), it.inv).
+        ident(LoopInvariantDefect.name), it.inv,
+        counterCtxMsg(counterSym)).
         markBoundageDependent(flagSym)
       decls.add boundedFlag
+      decls.add counterDecl
+      # Increment the counter before the invariant check on each yield, so a
+      # violation reports the yield it occurred on.
+      let conds = newStmtList(incCounter(counterSym), invariant)
       if oldValuesDecl.kind != nnkEmpty:
         decls.add oldValuesDecl
         binds.add updateOldValues(oldValuesDecl)
       binds.add updateFlag(flagSym)
-      it.impl = yield2yielded(it.impl, invariant, binds)
+      it.impl = yield2yielded(it.impl, conds, binds)
     else:
       it.impl = yield2yielded(it.impl, newEmptyNode(), newEmptyNode())
     # Insert declarations at the start of the block body (it.impl[1]),
