@@ -51,12 +51,17 @@ proc getOldValues(thisNode: NimNode): NimNode =
 
 proc updateOldValues(thisNode: NimNode): NimNode =
   ## Updates old values for iterator or loop.
+  ## Uses the one-argument ``deepCopy(value)`` form assigned to the old-value
+  ## variable (``name = deepCopy(value)``) rather than the two-argument
+  ## ``deepCopy(name, value)``: the JS backend's ``deepCopy`` polyfill cannot
+  ## mutate a primitive ``var`` through the two-argument form (JS primitives
+  ## are pass-by-value), so iterator/loop old values were never captured on JS.
   if thisNode.len > 0 and thisNode[0].kind != nnkEmpty:
     result = newStmtList()
     for child in thisNode.children:
       let name = child[0]
       let value = child[1][1]
-      result.add getAst(systemDeepCopy(name, value))
+      result.add newAssignment(name, getAst(systemDeepCopy(value)))
   else:
     result = newEmptyNode()
 

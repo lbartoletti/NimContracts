@@ -12,9 +12,11 @@ proc loopContract(this: NimNode): NimNode =
            markBoundageDependent(boundedFlag.getFlagSym)
          it.impl.add it.inv
          if oldValuesDecl != nil:
-            if it.pre == nil:
-               it.pre = newStmtList()
-            it.pre.add oldValuesDecl
-            it.pre.add boundedFlag
+            # Declarations live in ``it.head`` (emitted before the loop,
+            # unwrapped) rather than ``it.pre``: ``handle`` wraps ``it.pre``
+            # as a precondition condition (``if not (pre): raise``), which would
+            # apply ``not`` to a ``var`` declaration and fail to type-check.
+            it.head.add oldValuesDecl
+            it.head.add boundedFlag
             it.impl.add updateOldValues(oldValuesDecl)
             it.impl.add updateFlag(boundedFlag.getFlagSym)

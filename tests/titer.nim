@@ -87,8 +87,39 @@ suite "iterator contracts (#23) — invariant":
       collected.add(p)
     check collected == @[(1, 2), (3, 4)]
 
-# NOTE: iterator/loop invariants referencing `` `old `` values are not covered
-# here. Under Nim 2.x's default ``--mm:orc``, the old-value mechanism relies on
-# ``system.deepCopy`` which requires ``--deepcopy:on`` (compile error otherwise)
-# and is additionally buggy at runtime under orc (see roadmap: old-value under
-# orc). Tracked separately, out of scope for the #23 illformed-AST fix.
+suite "iterator contracts — invariant referencing old values (`` `yielded ``)":
+  # Old values in iterator invariants rely on ``system.deepCopy``; under Nim
+  # 2.x's default ``--mm:orc`` that needs ``--deepcopy:on`` to compile (the
+  # ``nimble tests`` task enables it). On ``--mm:refc`` deepCopy is always
+  # available. The one-argument ``deepCopy(value)`` form is used so the JS
+  # backend's polyfill (which cannot mutate a primitive ``var`` through the
+  # two-argument form) also captures the previous value.
+
+  test "yielded value strictly increases across yields":
+    iterator ascending(n: int): int {.contractual.} =
+      require:
+        n >= 0
+      invariant:
+        `yielded` < yielded
+      body:
+        for i in 1 .. n:
+          yield i
+
+    var collected: seq[int] = @[]
+    for i in ascending(5):
+      collected.add(i)
+    check collected == @[1, 2, 3, 4, 5]
+
+  test "invariant referencing old value detects a non-increasing yield":
+    iterator badAsc(n: int): int {.contractual.} =
+      require:
+        n >= 0
+      invariant:
+        `yielded` < yielded
+      body:
+        for i in countdown(n, 1):
+          yield i
+
+    expect(LoopInvariantDefect):
+      for i in badAsc(3):
+        discard i
