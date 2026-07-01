@@ -48,27 +48,37 @@ proc yield2yielded(code, conds, binds: NimNode): NimNode =
 
 proc iteratorContract(this: NimNode): NimNode =
   ## Handles contracts for iterators.
-  warning("Loop contracts are known to be buggy as for now, use with caution.")
+  ##
+  ## The body is wrapped in ``block key_impl:`` (so ``return`` becomes
+  ## ``break key_impl``). Per-yield, we inject: capture of the yielded value
+  ## into ``yielded``, the invariant check, the old-values update and the
+  ## bounded-flag update. All declarations (``yielded``, ``boundedYet``, old
+  ## values) live at the top of the block body -- never appended to the
+  ## ``nnkBlockStmt`` node itself (which only accepts label + body).
   contextHandle(this, @ContractKeywordsIter) do (it: Context):
     it.impl = return2break(it.impl)
+    var decls = newStmtList(this.yieldedVar)
+    var binds = newStmtList()
     if it.inv != nil:
       let oldValuesDecl = getOldValues(it.inv).reduceOldValues
-      let boundedFlag = if oldValuesDecl == nil: nil
-                        else: boundedFlagDecl()
+      let boundedFlag = boundedFlagDecl()
+      let flagSym = boundedFlag.getFlagSym
       let invariant = contractInstance(
         ident(LoopInvariantDefect.name), it.inv).
-        markBoundageDependent
-      it.pre.add oldValuesDecl
-      it.impl = yield2yielded(
-        it.impl,
-        invariant,
-        updateOldValues(oldValuesDecl))
-      if boundedFlag != nil:
-         it.impl.add updateFlag(boundedFlag)
+        markBoundageDependent(flagSym)
+      decls.add boundedFlag
+      if oldValuesDecl.kind != nnkEmpty:
+        decls.add oldValuesDecl
+        binds.add updateOldValues(oldValuesDecl)
+      binds.add updateFlag(flagSym)
+      it.impl = yield2yielded(it.impl, invariant, binds)
     else:
-      it.impl = yield2yielded(
-        it.impl,
-        newEmptyNode(),
-        newEmptyNode())
-    it.impl.add this.yieldedVar
+      it.impl = yield2yielded(it.impl, newEmptyNode(), newEmptyNode())
+    # Insert declarations at the start of the block body (it.impl[1]),
+    # not as extra children of the nnkBlockStmt node.
+    let body = it.impl[1]
+    it.impl[1] = newStmtList()
+    for d in decls:
+      it.impl[1].add d
+    it.impl[1].add body
 
