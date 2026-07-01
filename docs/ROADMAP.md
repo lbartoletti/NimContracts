@@ -1,0 +1,187 @@
+# Feuille de route — fork maintenu de NimContracts
+
+> Version : audit initial (2026-07-01). Branche : `fix/generic-proc-support` (HEAD `5da3390`).
+> Toolchain de l'audit : Nim 2.2.10 (`/usr/local/nim`) + Nim 2.2.4 (via nimble).
+> Consommateur réel de validation : `/home/lbartoletti/prog/perso/accuratesums` (utilise déjà `contracts` sous Nim 2.x).
+
+## 1. Contexte et stratégie
+
+- **Stratégie** : fork indépendant maintenu. Nouveau package nimble, bump de version, auteur/description mis à jour. Licence MIT et attribution d'origine (M. Kotwica) conservées.
+- **Cible** : Nim 2.x prioritaire et testée en CI. Nim 1.6 best-effort si faible coût (à valider en Phase A). Abandon implicite de Nim 1.4.x (cf. issue #8, obsolete).
+- **Backends** : C, C++, JS/wasm — tous pris en charge et testés en CI.
+- **État amont** : dépôt `Udiknedormin/NimContracts` apparemment inactif (PR #22 ouverte depuis 2024-07, issues ouvertes depuis 2017). On avance en autonomie ; les correctifs pourront être proposés en PR amont si l'auteur réagit.
+- **IMPORTANT** : il n'y a **pas de cassure Nim 2.x** — la bibliothèque est déjà utilisée sous Nim 2.x. L'enjeu est la **maintenance active, la résolution des issues et la garantie multi-backend**, pas la compatibilité Nim 2.x.
+
+## 2. Triage de la PR #22
+
+| Élément | Constat |
+|---|---|
+| PR #22 « fix issue #21 » (lilkeet, 2024-07-19) | 2 additions, 1 deletion. Ajoute `nnkFuncDef` dans `contextType.nim` (→ `EntityType.Procedure`) et dans `findCon.nim`. |
+| Chevauchement avec le local | **Déjà résolu** sur la branche locale : commit `5da3390` « fix(contracts): support func (nnkFuncDef) in contractual macro » fait exactement la même chose + ajoute `tests/tfunc.nim` (4 tests, plus complet que la PR). |
+| Décision | **Supplantée**. On garde la version locale (plus complète : tests de régression + gestion inline/générique). Action : commenter sur la PR #22 et l'issue #21 pour signaler la résolution côté fork, et proposer le commit `5da3390` en PR amont. |
+
+## 3. Triage des issues ouvertes
+
+| # | Titre | Âge | Catégorie | Repro | Impact | Priorité | Statut / Décision |
+|---|---|---|---|---|---|---|---|
+| 21 | Contractual pragma does not work with funcs | 2024-07 | bug | oui | user-facing | P0 | **Résolu** (commit `5da3390`). Clore. |
+| 18 | Clarification: contracts in release mode | 2022-07 | bug/doc | — | doc | P1 | **Résolu** (PR #19 / `af2a299`, garde `not defined(release)` dans `ghostCode.nim`). Clore + vérifier cohérence doc. |
+| 23 | Iterators broken / illformed AST | 2024-07 | bug | oui | user-facing | P1 | **Bug réel**. Handler `conIter.nim` émet un warning « buggy as for now » ; `development` liste un bug de code-gen itérateur. À corriger (Phase C). |
+| 20 | Docs go missing when `body:` is added | 2023-08 | bug | oui | user-facing (docs) | P2 | **Bug réel**. Le doc comment est perdu quand `body:` est présent (transformation macro). À corriger (Phase D). |
+| 14 | Defect messages: show runtime values | 2021-09 | enhancement | — | UX debug | P2 | Future. Améliorer `messages.nim`/`contractConds.nim` pour afficher les valeurs à l'exécution. |
+| 16 | DrNim support | 2021-09 | enhancement | — | statique | P3 | Future, scope large. Hors périmètre immédiat. |
+| 4 | Potential for static verification? | 2018-04 | enhancement/research | — | statique | P3 | Future, recherche. Hors périmètre immédiat. |
+| 8 | Does not build with Nim 1.4.2 | 2021-02 | bug | — | obsolete | — | **Wontfix** pour 1.4.x (opérateur `!` déprécié). Vérifier juste 1.6 best-effort. Clore. |
+| 1 | How to use it? | 2017-01 | support/doc | — | doc | P3 | README déjà exhaustif. Clore après nettoyage doc Phase D. |
+
+**Bilan** : 2 issues déjà résolues (#21, #18), 2 bugs réels corrigeables (#23, #20), 3 enhancements futurs (#14, #16, #4), 1 obsolete (#8), 1 support (#1).
+
+## 4. État multi-backend (audit Nim 2.2.10)
+
+Tests utilisés : `tests/isqrt.nim`, `tests/tfunc.nim`. Source locale via `--path:.` (`nimble test`).
+
+| Backend | Compile | Exécution | Constat |
+|---|---|---|---|
+| C | ✅ | ✅ vert | Référence. `nimble test` passe (isqrt + tfunc/func). |
+| C++ | ✅ | non testé en exéc. | Compile avec warnings `-Warray-bounds` (seq indexing, faux positif Nim C++). À valider en exécution. |
+| JS | ✅ | ⚠️ partiel | Compile, mais `isqrt.nim` « exact squares » **échoue** : `PostConditionDefect` sur `(result+1)*(result+1) > x`. Différence de précision flottante (`toBiggestFloat/sqrt/floor`) en JS. À investiguer (test vs code). |
+| wasm | ❓ non testé | — | Backend wasm expérimental Nim (`nim c -d:wasm` via clang, ou `nim js` + emscripten). À valider en Phase A. |
+
+### Warnings de compilation à nettoyer (tous backends)
+- `delete(s, first..last)` déprécié → `contracts/contexts/contextType.nim:65`, `contracts/contexts/explain.nim:50,52`.
+- Imports dupliqués → `strutils` dans `explain.nim:1`, `deepCopyPolyfill` dans `conProc.nim:6`.
+- Symboles inutilisés → `newIdentNode` (`keywords.nim:63`), `ErrMsgBodyNotFound` (`messages.nim:10`), `macros` (`deepCopyPolyfill.nim:1`).
+- Hint `DuplicateModuleImport` et `UnusedImport` (JS).
+
+## 5. Zones sensibles (inventaire)
+
+| Zone | Fichier(s) | Risque | Note |
+|---|---|---|---|
+| Dispatch AST | `contracts/contexts/handlers/findCon.nim` | moyen | Cœur du dispatch `findContract`. Toute nouvelle entité callable s'ajoute ici + `contextType.nim:entityType`. |
+| Handler proc/func | `conProc.nim` | moyen | Gère `proc/func/converter/method`. Perte de doc comment (#20) vient d'ici. |
+| Handler itérateur | `conIter.nim` | **haut** | `return2break`, `yield2yielded`, `yieldedVar` — transformation complexe, explicitement « buggy ». Cible de #23. |
+| Handler boucle | `conLoop.nim` | moyen | Bug de code-gen boucle marqué DONE dans `development`. |
+| Valeurs « old » (backtick) | `oldValueBinding.nim` | moyen | Mécanisme `` `old ``. Sensible au binding de variables. |
+| deepCopy JS | `deepCopyPolyfill.nim` (+ `.js`) | moyen | Polyfill spécifique JS (pas de `deepCopy` natif). À valider pour wasm. |
+| Définitions release/ghost | `features/ghostCode.nim` | bas | Garde `(not defined(release)) and compileOption("assertions")`. #18 résolu ici. |
+| Diagnostics | `contexts/explain.nim` + flag `explainContracts` | bas | À étendre pour #14. |
+| Defects | `declarations/exceptions.nim` | bas | Hiérarchie sous `Defect`. Stable. |
+
+## 5b. Complétude DbC (Design by Contract)
+
+Audit des concepts DbC canoniques (Hoare/Meyer, style Eiffel) vs ce que NimContracts implémente réellement (source : README sections *Context keywords*, *Other features*, *Object-Oriented Contracts*, *Exception awareness* + fichier `development`).
+
+| Concept DbC canonique | Présent ? | Statut NimContracts |
+|---|---|---|
+| Préconditions (`require`) | ✅ | proc / loop / iter |
+| Postconditions (`ensure`) | ✅ | proc / loop / iter |
+| Invariants de boucle / itérateur | ✅ | loop / iter (`conLoop.nim`, `conIter.nim`) |
+| Valeurs « old » / précédentes (backtick `` ` ``) | ✅ | `oldValueBinding.nim`, multi-backend (polyfill JS) |
+| Quantificateurs (`forall` / `forsome`) | ✅ | `features/quantifiers.nim` |
+| Contrats personnalisés (`promise`) | ✅ | `findCon.nim` → `CustomContractDefect` |
+| `assume` (hypothèses, aucun code généré) / `ghost` | ✅ | `features/ghostCode.nim` |
+| Contrôles runtime + messages d'erreur clairs | ✅ | `contractConds.nim` + defects (`Defect`) |
+| Désactivation en release / assertions off | ✅ | `ghostCode.nim` (`not defined(release) and compileOption("assertions")`) |
+| Génération de docs (contrats intégrés à la signature) | ✅ (bug #20) | `conProc.nim` (doc comment perdu avec `body:`) |
+| **Invariants de type / objet** (invariant de classe) | ❌ | **Planifié, non implémenté** — `development` TODO « add type invariants » + README OO « New context `type` is planned ». Mot-clé `invariant` prévu pour `type` (table *Context keywords*) mais non câblé. |
+| **Règles d'héritage** (sous-type : affaiblir `require`, renforcer `ensure` ; héritage d'invariant) | ❌ | Planifié, manuel pour l'instant (README OO : « user should follow them manually »). |
+| **Contrats d'exception** (conditions de levée d'exception, `ensure`-on-throw) | ❌ | Futur (README *Exception awareness*). |
+
+**Bilan** : le cœur DbC (pre/post/invariants de boucle, old, quantificateurs, checks runtime, release, docs) est **présent et fonctionnel**. Trois concepts canoniques manquent : invariants de type (le plus central), règles d'héritage, contrats d'exception.
+
+**Décision de périmètre** :
+- **Invariants de type/objet** → intégrer comme **phase dédiée (Phase H)** : c'est la lacune DbC la plus importante et elle est déjà planifiée par l'auteur. Implémenter le contexte `type` (vérification de l'invariant à l'entrée/sortie des routines attachées au type, et après construction).
+- **Règles d'héritage** + **contrats d'exception** → laissés en futur (scope large, dépend du contexte `type` et de décisions de design). Documentés ici pour traçabilité.
+
+### Décision incrémental vs réécriture (par sous-système)
+- **conIter.nim (#23)** : **réécriture ciblée** du handler itérateur (transformation `yield`/`return`→`break` mal formée). Pas de réécriture globale : le moteur `contextHandle` reste.
+- **conProc.nim (#20)** : **patch incrémental** — préserver le doc comment (et pragmas) lors de la transformation. Petit.
+- **Reste du moteur** (`contextType`, `handleContext`, `contractConds`, `oldValueBinding`, `features`) : **conserver tel quel**. Pas de preuve d'un besoin de réécriture.
+- **Nettoyage warnings** : **chirurgical**, fichier par fichier, sans changer la logique.
+- Conclusion : **pas de réécriture globale**. Approche incrémentale par sous-système, conforme à CLAUDE.md (ne pas convertir `include`→`import`, ne pas casser l'API publique).
+
+## 6. Matrice CI cible
+
+Lignes = versions Nim, colonnes = backends. ✅ bloquant, 🟡 best-effort (signalé mais non bloquant), ⬜ hors périmètre.
+
+| Nim \ Backend | C | C++ | JS | wasm |
+|---|---|---|---|---|
+| 2.x (stable, ex 2.2.x) | ✅ | ✅ | ✅ | ✅ |
+| devel | 🟡 | 🟡 | 🟡 | 🟡 |
+| 1.6.x | 🟡 | 🟡 | 🟡 | ⬜ |
+| 1.4.x | ⬜ | ⬜ | ⬜ | ⬜ |
+
+- **Bloquant** : Nim 2.x × {C, C++, JS, wasm}. Une régression ici bloque le merge.
+- **Best-effort** : Nim devel et 1.6.x (échec signalé en CI, non bloquant — policy à confirmer).
+- CI : matrice GitHub Actions (versions via `jiro4989/setup-nim-action`) × `nim c`/`nim cpp`/`nim js` (+ `nim c -d:wasm`). Exécuter les tests, pas seulement compiler.
+- Tâche `nimble testRelease` à ajouter pour vérifier la compilation away en `-d:release` (cf. `tests/tfunc.nim`).
+
+## 7. Plan d'exécution par phases
+
+Chaque phase = 1 PR sur le fork, gate `/verify` (CI verte + `accuratesums` compile) entre phases.
+
+### Phase A — Fork & socle CI (fondations)
+- [ ] Déterminer le nom du fork + URL distante.
+- [ ] Bump version (`contracts.nimble`), mettre à jour auteur/description, `requires "nim >= 2.0"` (garder note best-effort 1.6).
+- [ ] README : statut « fork maintenu », lien, attribution, compat backends.
+- [ ] CI matricielle (versions × backends) sur tests existants + `testRelease`.
+- [ ] Smoke test : `accuratesums` compile et ses tests passent avec le fork.
+- **Vérif** : CI verte sur Nim 2.x × {C, C++, JS, wasm} ; `accuratesums` OK.
+
+### Phase B — Nettoyage warnings + clôture issues résolues
+- [ ] Corriger `delete` déprécié (3 sites), imports dupliqués (2), symboles inutilisés (3). Chirurgical, sans changer la logique.
+- [ ] Clore #21, #18 (commentaires + référence aux commits), #8 (wontfix 1.4.x).
+- [ ] Vérifier cohérence doc release (#18) vs `ghostCode.nim`.
+- **Vérif** : compilation sans warning sur C/C++/JS ; tests verts.
+
+### Phase C — Issue #23 : itérateurs contractuels
+- [ ] `/tdd` : reproduire l'illformed AST (#23) dans un test `tests/titer.nim` (RED).
+- [ ] Réécriture ciblée de `conIter.nim` (transformation `yield`/`return`→`break`) jusqu'au GREEN.
+- [ ] Retirer le warning « buggy » une fois stabilisé.
+- [ ] Tester sur C, C++, JS.
+- **Vérif** : `titer.nim` vert multi-backend ; pas de régression isqrt/tfunc.
+
+### Phase D — Issue #20 : doc comment perdu avec `body:`
+- [ ] `/tdd` : reproduire (#20) via `nim doc` sur un fixture (RED).
+- [ ] Patch `conProc.nim` : préserver doc comment + pragmas lors de la transformation.
+- [ ] Tester la génération de docs.
+- **Vérif** : `nim doc` produit les docs pour les procs avec `body:`.
+
+### Phase E — Backend JS : précision isqrt (si confirmé)
+- [ ] Déterminer si l'échec « exact squares » vient du test (`toBiggestFloat/sqrt/floor`) ou de la bibliothèque.
+- [ ] Si test : corriger le test pour la portabilité numérique. Si bibliothèque : corriger.
+- **Vérif** : `isqrt.nim` vert en JS.
+
+### Phase F — Issue #14 (optionnel) : messages de défaut avec valeurs runtime
+- [ ] Étendre `messages.nim`/`contractConds.nim` pour afficher les valeurs des variables à l'exécution.
+- [ ] Tests de messages.
+- **Vérif** : messages plus explicites, tests verts.
+
+### Phase G (future, hors périmètre immédiat) — #16 DrNim, #4 static verification
+- Recherche / design séparé. Pas dans ce cycle.
+
+### Phase H — Invariants de type / objet (complétude DbC)
+- [ ] Design du contexte `type` : syntaxe (`type` + bloc `invariant:`), sémantique (vérification de l'invariant à l'entrée et la sortie de toute routine attachée au type, et après le constructeur/init). S'inspirer du plan README OO et de `development` TODO « add type invariants ».
+- [ ] `/plan` : nouveau handler `conType.nim` + entrée dans `findContract`/`contextType.nim:entityType` + mots-clés (`ContractKeywordsType` dans `keywords.nim`).
+- [ ] `/tdd` : tests `tests/ttypeinv.nim` (invariant respecté / violé → `InvariantDefect`, multi-backend).
+- [ ] Doc : mettre à jour README (sortir `type` du « planned »), table *Context keywords*.
+- **Vérif** : `ttypeinv.nim` vert multi-backend ; `accuratesums` OK ; pas de régression.
+
+### Phase I (future) — Règles d'héritage + contrats d'exception
+- Dépend de la Phase H (contexte `type`). Design séparé. Hors cycle courant.
+
+## 8. Critères d'acceptation globaux
+- `nimble test` vert ; CI verte sur Nim 2.x × {C, C++, JS, wasm}.
+- `accuratesums` compile et ses tests passent avec le fork (smoke test réel).
+- Chaque issue P0/P1 (#23, #20) traitée a un test de non-régression multi-backend.
+- Aucune régression sur Nim 1.6 (best-effort, sinon documenté).
+- Compilation sans warning sur les backends prioritaires.
+- API publique inchangée (`contractual`/`require`/`ensure`/`invariant`/`promise`).
+- `docs/ROADMAP.md` tenue à jour (cases cochées au fil des phases).
+
+## 9. Hors périmètre (explicitement)
+- Pas de réécriture globale du moteur de macros.
+- Pas de conversion des `include` en `import` (l'architecture en dépend — cf. CLAUDE.md).
+- Pas de nouvelle fonctionnalité au-delà des issues triées sans demande.
+- Pas de suppression de code mort préexistant non lié (signalement seulement).
+- Pas de support Nim 1.4.x.
