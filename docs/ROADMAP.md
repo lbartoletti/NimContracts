@@ -83,14 +83,14 @@ Audit des concepts DbC canoniques (Hoare/Meyer, style Eiffel) vs ce que NimContr
 | Contrôles runtime + messages d'erreur clairs | ✅ | `contractConds.nim` + defects (`Defect`) |
 | Désactivation en release / assertions off | ✅ | `ghostCode.nim` (`not defined(release) and compileOption("assertions")`) |
 | Génération de docs (contrats intégrés à la signature) | ✅ (bug #20) | `conProc.nim` (doc comment perdu avec `body:`) |
-| **Invariants de type / objet** (invariant de classe) | ❌ | **Planifié, non implémenté** — `development` TODO « add type invariants » + README OO « New context `type` is planned ». Mot-clé `invariant` prévu pour `type` (table *Context keywords*) mais non câblé. |
+| **Invariants de type / objet** (invariant de classe) | ✅ | **Implémenté (Phase H)** — `invariant(T):` + auto-attach aux routines du bloc (`var T`→entrée+sortie, `T` valeur→entrée, retour `T`→sortie). Limitation : matching par nom, même bloc, pas d'héritage (Phase I). |
 | **Règles d'héritage** (sous-type : affaiblir `require`, renforcer `ensure` ; héritage d'invariant) | ❌ | Planifié, manuel pour l'instant (README OO : « user should follow them manually »). |
 | **Contrats d'exception** (conditions de levée d'exception, `ensure`-on-throw) | ❌ | Futur (README *Exception awareness*). |
 
-**Bilan** : le cœur DbC (pre/post/invariants de boucle, old, quantificateurs, checks runtime, release, docs) est **présent et fonctionnel**. Trois concepts canoniques manquent : invariants de type (le plus central), règles d'héritage, contrats d'exception.
+**Bilan** : le cœur DbC (pre/post/invariants de boucle, old, quantificateurs, checks runtime, release, docs, **invariants de type**) est **présent et fonctionnel**. Deux concepts canoniques restent futurs : règles d'héritage, contrats d'exception.
 
 **Décision de périmètre** :
-- **Invariants de type/objet** → intégrer comme **phase dédiée (Phase H)** : c'est la lacune DbC la plus importante et elle est déjà planifiée par l'auteur. Implémenter le contexte `type` (vérification de l'invariant à l'entrée/sortie des routines attachées au type, et après construction).
+- **Invariants de type/objet** → **résolu (Phase H)** : `invariant(T):` + auto-attach aux routines du bloc. Limitations documentées (matching par nom, même bloc, pas d'héritage).
 - **Règles d'héritage** + **contrats d'exception** → laissés en futur (scope large, dépend du contexte `type` et de décisions de design). Documentés ici pour traçabilité.
 
 ### Décision incrémental vs réécriture (par sous-système)
@@ -185,12 +185,21 @@ Chaque phase = 1 PR sur le fork, gate `/verify` (CI verte + `accuratesums` compi
 ### Phase G (future, hors périmètre immédiat) — #16 DrNim, #4 static verification
 - Recherche / design séparé. Pas dans ce cycle.
 
-### Phase H — Invariants de type / objet (complétude DbC)
-- [ ] Design du contexte `type` : syntaxe (`type` + bloc `invariant:`), sémantique (vérification de l'invariant à l'entrée et la sortie de toute routine attachée au type, et après le constructeur/init). S'inspirer du plan README OO et de `development` TODO « add type invariants ».
-- [ ] `/plan` : nouveau handler `conType.nim` + entrée dans `findContract`/`contextType.nim:entityType` + mots-clés (`ContractKeywordsType` dans `keywords.nim`).
-- [ ] `/tdd` : tests `tests/ttypeinv.nim` (invariant respecté / violé → `InvariantDefect`, multi-backend).
-- [ ] Doc : mettre à jour README (sortir `type` du « planned »), table *Context keywords*.
-- **Vérif** : `ttypeinv.nim` vert multi-backend ; `accuratesums` OK ; pas de régression.
+### Phase H — Invariants de type / objet (résolu)
+- Constat : lacune DbC la plus centrale — l'auteur l'avait planifiée (`development` TODO « add type invariants » + README *Object-Oriented Contracts* « New context `type` is planned »). L'architecture (sections = enfants du `StmtList` de l'entité) n'hébergeait pas de section dans un `type ... = object`.
+- Décision de design (validée avec l'utilisateur, expert DbC) :
+  - **Syntaxe** : `invariant(T): <expr sur champs de T>` — call top-level dans le bloc `contractual`, après la déclaration de type. Se parse en `Call[Ident "invariant", Ident "T", StmtList[...]]`, réutilise le parser de sections (sections = `nnkCall`). L'architecture n'a pas besoin d'être contournée.
+  - **Sémantique** : auto-attach dans le bloc. Les routines du MÊME bloc `contractual` dont la signature touche `T` reçoivent les checks automatiquement : `var T` → entrée + sortie (defer) ; `T` valeur → entrée seulement ; retour `T` → sortie (defer) sur `result` (constructeurs). Style Eiffel, conforme à la roadmap.
+- Correctif :
+  - `contractual` macro : pre-scan du bloc (`collectTypeInvariants`/`stripTypeInvariantCalls` dans `conType.nim`) — apparie `type T = object` (extraction des champs via `ObjectTy.RecList`) et `invariant(T):` (body), bâtit une `Table[string, TypeInvariant]`, retire les calls `invariant(T):` du bloc (sinon `invariant` non défini hors macro). La map est threadée à `findContract` puis capturée par closure dans `conProc`.
+  - `conProc.nim` : dérive des conditions d'invariant des `FormalParams` (type de retour + chaque paramètre), réécrit les champs de l'invariant en `self.<champ>` via `rewriteFields` (walker AST — réécrit les idents-champs, pas le sélecteur d'un `DotExpr`), place les conds dans `it.typeInvEntry`/`it.typeInvExit`.
+  - `handleContext.nim` : émet `typeInvEntry` (après pre) et `typeInvExit` (defer, après post), ghost-gatés (compilent away en release). Étend le déclencheur de `explicitResultBody` (fix JS #11354/#19270 de Phase E) à `ct.typeInvExit != nil` : un func retournant `T` avec body expression et un defer d'invariant sur `result` laissait `result` non assigné sur JS.
+  - `InvariantDefect` ajouté à `exceptions.nim` (sous-type de `ContractDefect`).
+- Matching par nom (string) : alias/génériques non supportés ; type et routines doivent être dans le même bloc `contractual` (limitation documentée).
+- [x] TDD : `tests/ttypeinv.nim` (9 tests — constructeur respecté/violé, func retournant T, mutateur `var T` respecté/violé en sortie/violé à l'entrée, value-param `T` respecté/violé à l'entrée).
+- [x] Multi-backend : C, C++, JS (orc+deepcopy) + refc — tous verts.
+- [x] Smoke test : `accuratesums` compile et ses tests de préconditions passent avec le fork local.
+- **Vérif** : `ttypeinv.nim` vert multi-backend ; `nimble test` vert sur 8 fichiers ; `explainContracts` et release inchangés ; `accuratesums` OK ; pas de régression.
 
 ### Phase I (future) — Règles d'héritage + contrats d'exception
 - Dépend de la Phase H (contexte `type`). Design séparé. Hors cycle courant.
