@@ -59,5 +59,3 @@ proc fieldName(k: Keyword): string =
 
 proc ident(k: Keyword): NimNode {.compileTime.} =
   ident("key_" & k.fieldName)
-
-proc newIdentNode(k: Keyword): NimNode {.compileTime.} = ident(k)
