@@ -101,7 +101,7 @@
 ## is needed. CoCo include:
 ## * `proc` is ``procedure``, ``converter`` or ``method`` declaration
 ## * `loop` is ``iterator`` declaration or either ``for`` or ``while`` loop
-## * `type` is ``type`` declaration (to be used in future versions)
+## * `type` is ``type`` declaration (supports ``invariant(T):`` type invariants)
 ## 
 ## It is advised, although not needed, to use ``contractual`` block
 ## for whole modules and any modules that utilize them.
