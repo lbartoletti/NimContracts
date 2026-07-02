@@ -255,7 +255,7 @@ Chaque phase = 1 PR sur le fork, gate `/verify` (CI verte + `accuratesums` compi
 | `Global` (frame In/Out/InOut) — **écritures** | `modifies:` | ✅ (Phase J v1) |
 | `Global` — **lectures** (`reads:`) | — | ❌ différé (résolution de symboles) |
 | `Depends` | — | ❌ futur |
-| `Loop_Variant` (terminaison) | — | ❌ Phase M |
+| `Loop_Variant` (terminaison) | `variant:` | ✅ (Phase M) |
 | `Contract_Cases` | — | ❌ Phase L |
 | `Ghost` entities | `ghostCode.nim` (partiel) | ⚠️ Phase N |
 | **Preuve statique (GNATprove)** | runtime only | ❌ Phase P (moonshot) |
@@ -291,13 +291,36 @@ Chaque phase = 1 PR sur le fork, gate `/verify` (CI verte + `accuratesums` compi
 - [x] Smoke test : `accuratesums` compile et ses tests passent (pas de régression API).
 - **Vérif** : `nimble test` vert sur 13 fichiers ; pas de régression.
 
-#### Phase M — `Loop_Variant` (terminaison) — à faire
-- `variant: <exprEntier>` dans une boucle : doit décroître strictement et rester ≥ 0
-  à chaque itération (check runtime, lève `LoopVariantDefect`). SPARK prouve la
-  terminaison ; on en a la version runtime. Effort bas.
-- Ajoute `keyVariant` au `Keyword` enum (section légitime des boucles, comme
-  `invariant`) + `ContractKeywordsIter`/`Normal` + `LoopVariantDefect` ; `conLoop.nim`
-  émet le check (gensym prev/cur, réutilise `counterCtxMsg`).
+#### Phase M — `Loop_Variant` (terminaison) (résolu, v1)
+- `variant: <exprEntier>` dans une boucle : doit décroître strictement et rester
+  ≥ 0 à chaque itération (check runtime, lève `LoopVariantDefect`). SPARK prouve
+  la terminaison ; on en a la version runtime.
+- Sémantique v1 : la valeur précédente est portée entre itérations via
+  ``prevVariant`` (déclaré avant la boucle) + un flag ``havePrevVariant`` (la 1re
+  itération n'a pas de prédécesseur, donc le check de décroissance ne s'applique
+  qu'à partir de la 2e ; la non-négativité est contrôlée à chaque itération). Le
+  variant est réévalué à chaque itération → doit être **pur**. **Typage v1** : le
+  variant doit être une expression **`int`** (``prevVariant`` est typé ``int``) ;
+  étendre à `int64`/ranges = futur.
+- Implémentation : `keyVariant` ajouté au `Keyword` enum (section légitime des
+  boucles, comme `invariant`) + `ContractKeywordsIter`/`Normal` (rejeté sur procs
+  par `checkContractual`) ; `LoopVariantDefect` (exceptions.nim) ; `conLoop.nim`
+  refactoré (compteur d'itération partagé invariant/variant) + émet le check
+  (gensym prev/cur, ``counterCtxMsg`` pour le n° d'itération dans le message).
+- **Note release** : comme l'invariant de boucle (constaté en Phase F2), le check de
+  variant **reste en release** (le machinisme ghost-gate ne couvre que les
+  sections pre/post/invariant de type des procs ; les checks de boucle sont émis
+  dans le corps). Comportement **cohérent avec l'invariant de boucle** ; les
+  contrats de proc compilent away en release. (Ghost-gater les checks de boucle =
+  fix transverse futur.)
+- [x] TDD : `tests/tvariant.nim` (runtime — décroît ok, for-loop sur var de
+  boucle, constant/increasing/negative → `LoopVariantDefect`, invariant+variant
+  coexistent, message), `tests/tnegative.nim` (compile-time — variant sur proc
+  rejeté, variant multi-expression rejeté).
+- [x] Multi-backend : C, C++, JS (tvariant) + release (comportement identique).
+- [x] Smoke test : `accuratesums` compile et ses tests passent (pas de régression
+  — refactor conLoop n'a pas cassé tloop/titer).
+- **Vérif** : `nimble test` vert sur 14 fichiers ; pas de régression.
 
 #### Phase L — `Contract_Cases` — à faire
 - `cases: (garde => ensure: …), …` — exactement un cas s'applique, son `ensure`

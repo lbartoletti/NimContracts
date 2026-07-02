@@ -141,6 +141,31 @@ p(5)
 echo g
 """
 
+# Loop variant (Phase M): ``variant:`` is a loop section, not a proc section; and
+# it must be a single expression.
+const variantOnProc = """
+import contracts
+contractual:
+  proc p(n: int) =
+    variant:
+      n
+    body:
+      discard
+p(1)
+"""
+
+const variantMultiExpr = """
+import contracts
+var i = 0
+contractual:
+  while i < 3:
+    variant:
+      i
+      i + 1
+    body:
+      i += 1
+"""
+
 proc compile(snippet: string): tuple[output: string, exitCode: int] =
   ## Compile ``snippet`` (written to a temp file) with the suite's compiler,
   ## returning the combined stdout+stderr and the exit code.
@@ -210,3 +235,16 @@ suite "Phase J: modifies: write frame":
     let (outp, code) = compile(frameNoClauseUnchecked)
     check code == 0
     check "Error" notin outp
+
+
+suite "Phase M: variant: loop variant":
+  test "variant: on a proc is rejected (loop section only)":
+    let (outp, code) = compile(variantOnProc)
+    check code != 0
+    check "variant" in outp
+
+  test "variant: with more than one expression is rejected":
+    let (outp, code) = compile(variantMultiExpr)
+    check code != 0
+    check "variant" in outp
+    check "exactly one" in outp
