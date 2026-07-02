@@ -49,8 +49,8 @@ proc isqrt[T: SomeInteger](x: T): T {.contractual.} =
 echo isqrt(18)  # prints 4
 
 echo isqrt(-8)  # runtime error:
-                #   broke 'x >= 0' promised at FILE.nim(LINE,COLUMN)
-                #   [PreConditionError]
+                #   broke 'x >= 0' promised at FILE.nim(LINE,COLUMN) [x=-8, 0=0]
+                #   [PreConditionDefect]
 ```
 
 ## Overview
