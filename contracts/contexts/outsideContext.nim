@@ -124,7 +124,7 @@ template promise* (conds: untyped): untyped =
     const inst = instantiationInfo()
     hint(HintMsgCustomContractUsed %
       ["$1($2)" % [$(inst[0]), $(inst[1])]])
-  contractInstanceMacro(CustomContractException, conds)
+  contractInstanceMacro(CustomContractDefect, conds)
 
 template assume* (conds: typed): untyped =
   ## Marks assumptions, i.e. conditions which are always
