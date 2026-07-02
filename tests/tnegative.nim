@@ -1,0 +1,127 @@
+#
+# Negative-compile harness pinning the silent-footgun guards (B2, B3).
+#
+# These guards are compile-time ``error()`` calls: a snippet that triggers one
+# is *meant* to fail compilation, so it cannot live as a standalone file under
+# ``tests/`` (the ``tests`` task compiles every ``*.nim`` there). Instead this
+# runner embeds the snippets as strings, writes each to a temp file, compiles it
+# with the same compiler the suite uses, and asserts:
+#   - the negative snippet fails to compile, with the expected message, and
+#   - the matching positive snippet still compiles (so the guard cannot silently
+#     over-reject valid code).
+#
+# Covers:
+#   B2 -- ``invariant(T)`` on a non-plain-object (``ref object``/``distinct``)
+#          is rejected clearly instead of silently producing a broken check.
+#   B3 -- a ``throw(E)`` condition using ``old`` (backtick) is rejected clearly
+#          instead of silently evaluating against the wrong state.
+
+import std/[os, osproc, strutils, unittest]
+
+const
+  root = currentSourcePath.parentDir.parentDir  # repo root (tests/ -> repo)
+  nim = getCurrentCompilerExe()
+
+# Snippets compiled as standalone files. ``--noNimblePath`` + ``--path:root``
+# force resolution to the local fork (an installed ``contracts`` package must
+# not shadow it), matching how the suite compiles the rest of the tests.
+
+const b2RefObject = """
+import contracts
+contractual:
+  type Node = ref object of RootObj
+    val: int
+  invariant(Node):
+    val > 0
+  proc useN(n: Node): int =
+    body: n.val
+"""
+
+const b2Distinct = """
+import contracts
+contractual:
+  type Tag = distinct int
+  invariant(Tag):
+    true
+"""
+
+const b2PlainObject = """
+import contracts
+contractual:
+  type Counter = object
+    x: int
+  invariant(Counter):
+    x > 0
+  proc setX(c: var Counter; n: int) =
+    body: c.x = n
+var c = Counter(x: 1)
+setX(c, 5)
+"""
+
+const b3ThrowWithOld = """
+import contracts
+contractual:
+  proc p(x: int): int =
+    throw(ValueError):
+      `x` > 0
+    body:
+      raise newException(ValueError, "x")
+"""
+
+const b3ThrowWithoutOld = """
+import contracts
+contractual:
+  proc p(x: int): int =
+    throw(ValueError):
+      x > 0
+    body:
+      if x < 0: raise newException(ValueError, "x")
+      x
+echo p(5)
+"""
+
+proc compile(snippet: string): tuple[output: string, exitCode: int] =
+  ## Compile ``snippet`` (written to a temp file) with the suite's compiler,
+  ## returning the combined stdout+stderr and the exit code.
+  let dir = getTempDir() / "nimcontracts_neg"
+  createDir(dir)
+  let src = dir / "neg.nim"
+  writeFile(src, snippet)
+  let
+    outBin = dir / "neg"
+    cmd = nim.quoteShell & " c --noNimblePath --path:" & root.quoteShell &
+          " --nimcache:" & (dir / "nimcache").quoteShell &
+          " -o:" & outBin.quoteShell & " " & src.quoteShell
+  result = execCmdEx(cmd)
+
+
+suite "B2: invariant on a non-plain-object is rejected":
+  test "ref object invariant fails to compile with a clear message":
+    let (outp, code) = compile(b2RefObject)
+    check code != 0
+    check "invariant for 'Node'" in outp
+    check "ref object" in outp
+
+  test "distinct type invariant fails to compile with a clear message":
+    let (outp, code) = compile(b2Distinct)
+    check code != 0
+    check "invariant for 'Tag'" in outp
+    check "not supported" in outp
+
+  test "plain object invariant still compiles (no over-rejection)":
+    let (outp, code) = compile(b2PlainObject)
+    check code == 0
+    check "Error" notin outp
+
+
+suite "B3: old value in a throw condition is rejected":
+  test "throw with old fails to compile with a clear message":
+    let (outp, code) = compile(b3ThrowWithOld)
+    check code != 0
+    check "'old'" in outp
+    check "throw(E)" in outp
+
+  test "throw without old still compiles (no over-rejection)":
+    let (outp, code) = compile(b3ThrowWithoutOld)
+    check code == 0
+    check "Error" notin outp
