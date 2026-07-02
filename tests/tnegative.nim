@@ -80,6 +80,67 @@ contractual:
 echo p(5)
 """
 
+# Frame conditions (Phase J): ``modifies:`` rejects writes to globals not listed.
+const frameUndeclaredWrite = """
+import contracts
+var g = 0
+var g2 = 0
+contractual:
+  proc p(n: int) =
+    require:
+      n > 0
+    modifies:
+      g
+    body:
+      g = n
+      g2 = n
+p(5)
+"""
+
+const frameUndeclaredAugWrite = """
+import contracts
+var acc = 0
+var counter = 0
+contractual:
+  proc p(n: int) =
+    modifies:
+      counter
+    body:
+      acc += n
+p(5)
+"""
+
+const frameDeclaredWriteOk = """
+import contracts
+var g = 0
+var box: tuple[v: int]
+contractual:
+  proc p(n: int) =
+    require:
+      n > 0
+    modifies:
+      g
+      box
+    body:
+      g = n
+      box.v = n
+      g += 1
+p(5)
+echo g
+echo box.v
+"""
+
+const frameNoClauseUnchecked = """
+import contracts
+var g = 0
+contractual:
+  proc p(n: int) =
+    body:
+      g = n
+p(5)
+echo g
+"""
+
 proc compile(snippet: string): tuple[output: string, exitCode: int] =
   ## Compile ``snippet`` (written to a temp file) with the suite's compiler,
   ## returning the combined stdout+stderr and the exit code.
@@ -123,5 +184,29 @@ suite "B3: old value in a throw condition is rejected":
 
   test "throw without old still compiles (no over-rejection)":
     let (outp, code) = compile(b3ThrowWithoutOld)
+    check code == 0
+    check "Error" notin outp
+
+
+suite "Phase J: modifies: write frame":
+  test "plain write of an unlisted global fails to compile":
+    let (outp, code) = compile(frameUndeclaredWrite)
+    check code != 0
+    check "modifies:" in outp
+    check "g2" in outp
+
+  test "augmented write (+=) of an unlisted global fails to compile":
+    let (outp, code) = compile(frameUndeclaredAugWrite)
+    check code != 0
+    check "modifies:" in outp
+    check "acc" in outp
+
+  test "writes to listed globals (plain, field, augmented) compile":
+    let (outp, code) = compile(frameDeclaredWriteOk)
+    check code == 0
+    check "Error" notin outp
+
+  test "a routine with no modifies: clause is unchecked (backward compatible)":
+    let (outp, code) = compile(frameNoClauseUnchecked)
     check code == 0
     check "Error" notin outp
