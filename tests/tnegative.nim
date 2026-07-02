@@ -248,9 +248,45 @@ contractual:
 p()
 """
 
-proc compile(snippet: string): tuple[output: string, exitCode: int] =
+# Const-fold proof (Phase O), gated by ``-d:contractsProve``: a constant
+# condition is checked at compile time -- provably true -> dropped, provably
+# false -> compile error naming the condition; non-constant -> runtime check.
+const proveFalseRequire = """
+import contracts
+const lo = 0
+const hi = 100
+contractual:
+  proc p(x: int): int =
+    require: lo > hi
+    body: x
+echo p(5)
+"""
+
+const proveTrueRequire = """
+import contracts
+const lo = 0
+const hi = 100
+contractual:
+  proc p(x: int): int =
+    require: lo <= hi
+    body: x
+echo p(5)
+"""
+
+const proveNonConstRequire = """
+import contracts
+contractual:
+  proc p(x: int): int =
+    require: x >= 0
+    body: x
+echo p(5)
+"""
+
+proc compile(snippet: string; defines = ""): tuple[output: string, exitCode: int] =
   ## Compile ``snippet`` (written to a temp file) with the suite's compiler,
-  ## returning the combined stdout+stderr and the exit code.
+  ## returning the combined stdout+stderr and the exit code. ``defines`` is
+  ## extra CLI text appended to the ``nim c`` invocation (e.g.
+  ## ``" -d:contractsProve"``) for gated-feature snippets.
   let dir = getTempDir() / "nimcontracts_neg"
   createDir(dir)
   let src = dir / "neg.nim"
@@ -259,7 +295,7 @@ proc compile(snippet: string): tuple[output: string, exitCode: int] =
     outBin = dir / "neg"
     cmd = nim.quoteShell & " c --noNimblePath --path:" & root.quoteShell &
           " --nimcache:" & (dir / "nimcache").quoteShell &
-          " -o:" & outBin.quoteShell & " " & src.quoteShell
+          " -o:" & outBin.quoteShell & defines & " " & src.quoteShell
   result = execCmdEx(cmd)
 
 
@@ -364,5 +400,27 @@ suite "Phase N: ghost discipline":
 
   test "ghost symbols used only in contracts/ghost blocks still compile":
     let (outp, code) = compile(ghostPositive)
+    check code == 0
+    check "Error" notin outp
+
+
+suite "Phase O: const-fold proof (-d:contractsProve)":
+  test "a provably-false require is a compile error in prove mode":
+    let (outp, code) = compile(proveFalseRequire, " -d:contractsProve")
+    check code != 0
+    check "provably false" in outp
+
+  test "a provably-true require compiles in prove mode (dropped)":
+    let (outp, code) = compile(proveTrueRequire, " -d:contractsProve")
+    check code == 0
+    check "Error" notin outp
+
+  test "a non-constant require compiles in prove mode (runtime fallback)":
+    let (outp, code) = compile(proveNonConstRequire, " -d:contractsProve")
+    check code == 0
+    check "Error" notin outp
+
+  test "prove OFF: a constant-false require compiles (runtime check)":
+    let (outp, code) = compile(proveFalseRequire)
     check code == 0
     check "Error" notin outp

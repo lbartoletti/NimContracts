@@ -15,3 +15,6 @@ DONE:
   * add ghost discipline (Phase N: `ghost:` symbols inside a `contractual`
     block are rejected if referenced from the real `body:`; allowed in
     contracts and `ghost:` blocks)
+  * add const-fold proof mode (Phase O: `-d:contractsProve` drops provably-true
+    constant contract conditions and makes provably-false ones a compile error;
+    non-constant conditions keep the runtime check)

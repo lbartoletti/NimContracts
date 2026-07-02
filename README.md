@@ -172,6 +172,14 @@ Ghost declarations placed outside the ``contractual`` block are not visible
 to the macro and are therefore not disciplined; matching is by name, so do not
 shadow a ghost name with a local in the body.
 
+Compile with ``-d:contractsProve`` to enable a "poor man's proof": each
+contract condition that Nim can constant-fold is checked at compile time -- a
+provably-true constant condition is dropped (proven, no runtime check) and a
+provably-false one is a compile error (``provably false contract: <cond>``).
+Conditions that depend on runtime values keep the runtime check. No SMT solver
+is involved, just Nim's own constant folding (via ``compiles`` +
+``static[bool]``). It is assertion-lived like the rest, so it is active in debug
+and compiles away in release; combine with ``-d:release`` to disable it.
 ## Documentation
 Contracts can be treated as a part of the signature of the routine
 or type associated with it. Due to that, this module can generate
