@@ -429,7 +429,7 @@ Chaque phase = 1 PR sur le fork, gate `/verify` (CI verte + `accuratesums` compi
   défaut = aucun changement de comportement). Release : tprove compile away ;
   release+prove = pas de prove (ghost-wrappé). `explainContracts` sans crash.
 
-#### Phase P — Émission de VC pour un fragment décidable — moonshot, optionnel
+#### Phase P — Émission de VC pour un fragment décidable — moonshot, différé (décision)
 - Mode `--contracts:prove` émettant du SMT-LIB / Why3 pour les funcs pures (pas de
   heap, pas d'I/O, boucles avec variant) sur entiers/booléens, déchargées par
   Z3/Alt-Ergo. Démarrer absurdement étroit (arithmétique linéaire sur `int`).
@@ -437,6 +437,14 @@ Chaque phase = 1 PR sur le fork, gate `/verify` (CI verte + `accuratesums` compi
   rend les VCs durs. À envisager seulement comme piste long-terme, idéalement en
   s'appuyant sur un pont Nim→SMT existant plutôt qu'en reconstruisant un VC-generator.
   Ne pas le vendre comme objectif ferme.
+- **Décision (session 2026-07)** : **différé**. Phase P est d'une nature différente
+  des phases L/N/O (des fonctionnalités DbC tractables livrables en v1) : c'est de la
+  recherche en vérification déductive, nécessitant un solveur SMT externe et une
+  émission de VC sound pour un langage à GC/refs. Livrer un stub de VC-generator
+  serait spéculatif et non-sound (anti-principe de simplicité). On laisse la piste
+  documentée comme long-terme ; la parité de *langage* de contrat SPARK (J→N) et la
+  « preuve du pauvre » (Phase O, const-folding) couvrent l'atteignable. Le reste du
+  travail de parité DbC est considéré comme terminé pour cette itération.
 
 ### 10.3 Trade-offs (à afficher, ne pas mentir sur la cible)
 1. **Ne pas chasser la preuve complète SPARK comme horizon fermé.** Le vrai gains
