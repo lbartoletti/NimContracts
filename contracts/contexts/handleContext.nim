@@ -4,6 +4,12 @@
 proc wrapThrows(body: NimNode,
                 throws: seq[(NimNode, NimNode)]): NimNode {.compileTime.}
 
+# Forward declaration: ``buildCasesCheck`` is defined in ``handlers/conCases.nim``
+# (included after this file via ``handlers``); ``handle`` builds the contract-cases
+# exit check from ``ct.cases``. Same forward-decl pattern as ``wrapThrows``.
+proc buildCasesCheck(casesClauses: seq[(NimNode,
+    NimNode)]): NimNode {.compileTime.}
+
 const ExprResultKinds = {
    nnkCall, nnkCommand, nnkConv, nnkCast, nnkHiddenStdConv, nnkHiddenSubConv,
    nnkChckRange, nnkInfix, nnkPrefix, nnkPostfix, nnkDotExpr, nnkBracketExpr,
@@ -13,147 +19,156 @@ const ExprResultKinds = {
    nnkOpenSymChoice, nnkLambda, nnkDo, nnkStmtListExpr}
 
 proc explicitResultBody(impl: NimNode): NimNode {.compileTime.} =
-   ## Work around a Nim JS-backend codegen bug: when a routine has a ``defer``
-   ## that references ``result`` and an expression-style body, the JS backend
-   ## does not assign the trailing expression to ``result`` before the ``defer``
-   ## runs, so postconditions see ``result`` as the zero/default value (Nim
-   ## issues #11354 / #19270). Since contracts emit postconditions via
-   ## ``defer``, make the implicit result explicit: ``result = expr``. Only
-   ## unambiguous expression node kinds are rewritten, so statements and
-   ## already-explicit ``result =`` assignments are left untouched.
-   result = impl
-   if impl.kind == nnkStmtList and impl.len > 0:
-      let last = impl.len - 1
-      if impl[last].kind in ExprResultKinds:
-         impl[last] = newAssignment(ident"result", impl[last])
-   elif impl.kind in ExprResultKinds:
-      result = newStmtList(newAssignment(ident"result", impl))
+  ## Work around a Nim JS-backend codegen bug: when a routine has a ``defer``
+  ## that references ``result`` and an expression-style body, the JS backend
+  ## does not assign the trailing expression to ``result`` before the ``defer``
+  ## runs, so postconditions see ``result`` as the zero/default value (Nim
+  ## issues #11354 / #19270). Since contracts emit postconditions via
+  ## ``defer``, make the implicit result explicit: ``result = expr``. Only
+  ## unambiguous expression node kinds are rewritten, so statements and
+  ## already-explicit ``result =`` assignments are left untouched.
+  result = impl
+  if impl.kind == nnkStmtList and impl.len > 0:
+    let last = impl.len - 1
+    if impl[last].kind in ExprResultKinds:
+      impl[last] = newAssignment(ident"result", impl[last])
+  elif impl.kind in ExprResultKinds:
+    result = newStmtList(newAssignment(ident"result", impl))
 
 proc routineHasResult(ct: Context): bool =
-   ## Whether the entity owns a ``result`` variable (proc/func/converter/method
-   ## returning a non-void value). Iterators, templates and macros are
-   ## excluded: they have no ``result`` even when their signature lists a type.
-   if ct.typ notin {EntityType.Procedure, EntityType.Method,
-                    EntityType.Converter}:
-      return false
-   let fp = ct.tail.findChild(it.kind == nnkFormalParams)
-   if fp == nil: return false
-   let rt = fp[0]
-   result = rt.kind != nnkEmpty and
-            not (rt.kind == nnkIdent and rt.strVal == "void")
+  ## Whether the entity owns a ``result`` variable (proc/func/converter/method
+  ## returning a non-void value). Iterators, templates and macros are
+  ## excluded: they have no ``result`` even when their signature lists a type.
+  if ct.typ notin {EntityType.Procedure, EntityType.Method,
+                   EntityType.Converter}:
+    return false
+  let fp = ct.tail.findChild(it.kind == nnkFormalParams)
+  if fp == nil: return false
+  let rt = fp[0]
+  result = rt.kind != nnkEmpty and
+           not (rt.kind == nnkIdent and rt.strVal == "void")
 
 proc handle(ct: Context, handler: proc(ct: Context) {.closure.}): NimNode =
-   ct.explainContractBefore()
+  ct.explainContractBefore()
 
-   ghost do:
-      # Prepare old values before running the handler so that the handler
-      # (e.g. ``conProc``) can rewrite the ``var `x`: type(x)`` declaration
-      # into ``let `x` = deepCopy(x)``. Without this, the old value was
-      # declared but never assigned, so postconditions saw the zero/default
-      # value and broke even for correct routines (every memory manager).
+  ghost do:
+    # Prepare old values before running the handler so that the handler
+    # (e.g. ``conProc``) can rewrite the ``var `x`: type(x)`` declaration
+    # into ``let `x` = deepCopy(x)``. Without this, the old value was
+    # declared but never assigned, so postconditions saw the zero/default
+    # value and broke even for correct routines (every memory manager).
+    if ct.post != nil:
+      ct.olds = getOldValues(ct.post).reduceOldValues
+  do:
+    discard
+
+  ct.handler() # notice invariant MUST be included in impl!
+
+  result = newStmtList(ct.head)
+  let docs = ct.genDocs()
+
+  ghost do:
+    if ct.pre != nil:
+      ct.pre = contractInstance(
+        ident(PreConditionDefect.name), ct.pre)
+
+    if ct.post != nil or ct.cases.len > 0:
+      # The exit check (deferred) bundles the plain postcondition and the
+      # contract-cases check (Phase L). Both run at scope exit, where
+      # ``result``, parameters and captured ``old`` values are in scope.
+      let exitBody = newStmtList()
       if ct.post != nil:
-         ct.olds = getOldValues(ct.post).reduceOldValues
-   do:
+        let postCondNode = contractInstance(
+          ident(PostConditionDefect.name), ct.post)
+        if postCondNode != nil:
+          exitBody.add postCondNode
+      if ct.cases.len > 0:
+        exitBody.add buildCasesCheck(ct.cases)
+      ct.post = newTree(nnkDefer, exitBody)
+
+    if ct.typeInvEntry != nil:
+      ct.typeInvEntry = contractInstance(
+        ident(InvariantDefect.name), ct.typeInvEntry)
+
+    if ct.typeInvExit != nil:
+      let typeInvExitNode = contractInstance(
+        ident(InvariantDefect.name), ct.typeInvExit)
+      ct.typeInvExit = newTree(nnkDefer, typeInvExitNode)
+
+    if ct.olds != nil:
+      result.add ct.olds
+
+    if ct.pre != nil:
+      result.add ct.pre
+
+    if ct.typeInvEntry != nil:
+      result.add ct.typeInvEntry
+
+    if ct.post != nil: # using defer
+      result.add ct.post
+
+    if ct.typeInvExit != nil: # using defer
+      result.add ct.typeInvExit
+  do:
+    if ct.olds != nil:
+      result.add ct.olds
+
+  # add generated docs and generate it in the code
+  if ct.kind != EntityKind.blocklike:
+    ct.docsNode.add2docs(docs)
+
+  let stmtsIdx = ct.tail.findChildIdx(it.kind == nnkStmtList)
+  ct.tail[stmtsIdx] = findContract(ct.impl)
+
+  if ct.kind == EntityKind.declaration:
+    var tmp = ct.tail[stmtsIdx]
+    # Postconditions and type-invariant exit checks run via `defer`; on the
+    # JS backend a `defer` that references `result` combined with an
+    # expression body leaves `result` unassigned (Nim #11354/#19270). Make
+    # the implicit result explicit so the deferred checks see the real return
+    # value on every backend. Triggered by either a postcondition or a
+    # type-invariant exit check on ``result`` (return type ``T``).
+    # Exception contracts (Phase I) also wrap the body in a ``try/except``;
+    # the same result-assignment hazard applies, so a ``throw`` clause on a
+    # value-returning routine with an expression body triggers this too.
+    if (ct.post != nil or ct.typeInvExit != nil or ct.throws.len > 0) and
+        ct.routineHasResult:
+      tmp = explicitResultBody(tmp)
+    # Exception contracts (Phase I): wrap the body in a ``try/except`` with
+    # one branch per ``throw(E): cond``. Ghost-gated so it compiles away in
+    # release (no try/except overhead; the clauses were already stripped).
+    ghost do:
+      if ct.throws.len > 0:
+        tmp = wrapThrows(tmp, ct.throws)
+    do:
       discard
+    # Place the doc comment as the first child of the routine body so that
+    # ``nim doc`` recognises it as the symbol documentation. Nesting it
+    # inside ``result`` (a nested stmtList) hides it from the doc generator
+    # (issue #20: doc comment lost when a ``body:`` section is present).
+    if ct.docsNode.strVal != "":
+      ct.tail[stmtsIdx] = newStmtList(ct.docsNode, result, tmp)
+    else:
+      ct.tail[stmtsIdx] = newStmtList(result, tmp)
+    result = ct.tail
+  else:
+    if ct.kind != EntityKind.blocklike:
+      result.docs2body(ct.docsNode)
+    result.add ct.tail
 
-   ct.handler()  # notice invariant MUST be included in impl!
+    if ct.kind == EntityKind.blocklike:
+      # for `defer` to work properly:
+      result = newBlockStmt(result)
 
-   result = newStmtList(ct.head)
-   let docs = ct.genDocs()
-
-   ghost do:
-      if ct.pre != nil:
-         ct.pre = contractInstance(
-           ident(PreConditionDefect.name), ct.pre)
-
-      if ct.post != nil:
-         let postCondNode = contractInstance(
-           ident(PostConditionDefect.name), ct.post)
-         ct.post = newTree(nnkDefer, postCondNode)
-
-      if ct.typeInvEntry != nil:
-         ct.typeInvEntry = contractInstance(
-           ident(InvariantDefect.name), ct.typeInvEntry)
-
-      if ct.typeInvExit != nil:
-         let typeInvExitNode = contractInstance(
-           ident(InvariantDefect.name), ct.typeInvExit)
-         ct.typeInvExit = newTree(nnkDefer, typeInvExitNode)
-
-      if ct.olds != nil:
-         result.add ct.olds
-
-      if ct.pre != nil:
-         result.add ct.pre
-
-      if ct.typeInvEntry != nil:
-         result.add ct.typeInvEntry
-
-      if ct.post != nil:  # using defer
-         result.add ct.post
-
-      if ct.typeInvExit != nil:  # using defer
-         result.add ct.typeInvExit
-   do:
-      if ct.olds != nil:
-         result.add ct.olds
-
-   # add generated docs and generate it in the code
-   if ct.kind != EntityKind.blocklike:
-      ct.docsNode.add2docs(docs)
-
-   let stmtsIdx = ct.tail.findChildIdx(it.kind == nnkStmtList)
-   ct.tail[stmtsIdx] = findContract(ct.impl)
-
-   if ct.kind == EntityKind.declaration:
-      var tmp = ct.tail[stmtsIdx]
-      # Postconditions and type-invariant exit checks run via `defer`; on the
-      # JS backend a `defer` that references `result` combined with an
-      # expression body leaves `result` unassigned (Nim #11354/#19270). Make
-      # the implicit result explicit so the deferred checks see the real return
-      # value on every backend. Triggered by either a postcondition or a
-      # type-invariant exit check on ``result`` (return type ``T``).
-      # Exception contracts (Phase I) also wrap the body in a ``try/except``;
-      # the same result-assignment hazard applies, so a ``throw`` clause on a
-      # value-returning routine with an expression body triggers this too.
-      if (ct.post != nil or ct.typeInvExit != nil or ct.throws.len > 0) and
-          ct.routineHasResult:
-         tmp = explicitResultBody(tmp)
-      # Exception contracts (Phase I): wrap the body in a ``try/except`` with
-      # one branch per ``throw(E): cond``. Ghost-gated so it compiles away in
-      # release (no try/except overhead; the clauses were already stripped).
-      ghost do:
-         if ct.throws.len > 0:
-            tmp = wrapThrows(tmp, ct.throws)
-      do:
-         discard
-      # Place the doc comment as the first child of the routine body so that
-      # ``nim doc`` recognises it as the symbol documentation. Nesting it
-      # inside ``result`` (a nested stmtList) hides it from the doc generator
-      # (issue #20: doc comment lost when a ``body:`` section is present).
-      if ct.docsNode.strVal != "":
-         ct.tail[stmtsIdx] = newStmtList(ct.docsNode, result, tmp)
-      else:
-         ct.tail[stmtsIdx] = newStmtList(result, tmp)
-      result = ct.tail
-   else:
-      if ct.kind != EntityKind.blocklike:
-         result.docs2body(ct.docsNode)
-      result.add ct.tail
-
-      if ct.kind == EntityKind.blocklike:
-         # for `defer` to work properly:
-         result = newBlockStmt(result)
-
-   ct.final = result
-   ct.explainContractAfter()
+  ct.final = result
+  ct.explainContractAfter()
 
 proc contextHandle(code: NimNode,
                    sections: openArray[Keyword],
                    handler: proc(ct: Context) {.closure.}): NimNode =
-   ## Create context and handle it.
-   let ct = newContext(code, sections)
-   if ct == nil:
-      result = code
-   else:
-      result = ct.handle(handler)
+  ## Create context and handle it.
+  let ct = newContext(code, sections)
+  if ct == nil:
+    result = code
+  else:
+    result = ct.handle(handler)
