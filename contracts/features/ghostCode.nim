@@ -55,6 +55,14 @@ template ghost*(code1, code2: untyped): untyped =
   else:
     code2
 
+template foldToBool(cond: static[bool]): bool {.used.} =
+  ## Helper for the const-fold proof mode (Phase O). Binding ``cond`` against a
+  ## ``static[bool]`` parameter forces Nim to constant-fold it: the call only
+  ## compiles when ``cond`` is a compile-time-known bool. Used via ``compiles``
+  ## to distinguish provably-true / provably-false / non-constant conditions,
+  ## then to read the folded value back. Not part of the public API.
+  cond
+
 #
 # Ghost discipline (Phase N)
 #
