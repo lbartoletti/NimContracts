@@ -18,6 +18,13 @@ proc proceduralContract(thisNode: NimNode,
   # which wraps the body in a try/except.
   let throws = collectThrows(thisNode)
   stripThrows(thisNode)
+  # Frame conditions (Phase J, v1): pre-scan ``modifies:`` out of the body
+  # BEFORE ``contextHandle`` runs ``checkContractual`` (``modifies`` is not a
+  # section keyword), then run the compile-time write-frame check. Opt-in: a
+  # routine with no ``modifies:`` clause is unchecked (backward compatible).
+  let modSet = collectModifies(thisNode)
+  stripModifies(thisNode)
+  checkModifies(thisNode, modSet)
   contextHandle(thisNode, @ContractKeywordsProc) do (it: Context):
     it.throws = throws
 

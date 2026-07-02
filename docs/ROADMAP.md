@@ -233,3 +233,114 @@ Chaque phase = 1 PR sur le fork, gate `/verify` (CI verte + `accuratesums` compi
 - Pas de nouvelle fonctionnalité au-delà des issues triées sans demande.
 - Pas de suppression de code mort préexistant non lié (signalement seulement).
 - Pas de support Nim 1.4.x.
+
+## 10. Vers SPARK — frame, terminaison, cas, preuve
+
+> Ajout 2026-07-02. Objectif : rapprocher le **langage de contrats** de NimContracts
+> d'Ada/SPARK. Positionnement honnête : NimContracts couvre déjà ~70 % du langage
+> de contrats SPARK (cf. §5b). Le gap est double : (1) les **contrats de flux/frame**
+> (Global/Depends, Contract_Cases, Loop_Variant) — faisables comme macros Nim ; et
+> (2) la **preuve statique** (GNATprove) — moonshot. On sépare l'atteignable de l'irréaliste.
+
+### 10.1 Cartographie SPARK vs NimContracts
+
+| Ada/SPARK | NimContracts | Statut |
+|---|---|---|
+| `Pre` / `Post` | `require` / `ensure` | ✅ |
+| `'Old` | `` `old` `` (backtick) | ✅ |
+| `Type_Invariant` (+ héritage) | `invariant(T)` (+ Phase I) | ✅ |
+| `Loop_Invariant` | `invariant` (boucles) | ✅ |
+| `Exceptional_Cases` | `throw(E): cond` | ✅ (Phase I) |
+| `Assert` / `Assume` | `promise` / `assume` | ⚠️ à unifier |
+| `Global` (frame In/Out/InOut) — **écritures** | `modifies:` | ✅ (Phase J v1) |
+| `Global` — **lectures** (`reads:`) | — | ❌ différé (résolution de symboles) |
+| `Depends` | — | ❌ futur |
+| `Loop_Variant` (terminaison) | — | ❌ Phase M |
+| `Contract_Cases` | — | ❌ Phase L |
+| `Ghost` entities | `ghostCode.nim` (partiel) | ⚠️ Phase N |
+| **Preuve statique (GNATprove)** | runtime only | ❌ Phase P (moonshot) |
+
+### 10.2 Phases
+
+#### Phase J — Frame conditions `modifies:` (résolu, v1)
+- **Décision de scope (honnête)** : v1 implémente la frame d'**écriture** uniquement.
+  `modifies:` liste les variables globales qu'une routine peut assigner ; la macro
+  vérifie **à la compilation** (walk AST du `body:`) qu'aucune autre globale n'est
+  écrite (affectation simple `=`, par champ `g.f`, par index `g[i]`, ou augurée
+  `g += …`). Sound : seule une variable est assignable, et une variable qui n'est
+  ni paramètre, ni locale, ni `result` est nécessairement une globale.
+- **`reads:` différé** : un ident référencé peut être une globale, une routine, un
+  type, une const ou un enum ; une macro sur AST `untyped` n'a pas de résolution de
+  symboles pour les distinguer → un check de lecture flaggerait `len`, `echo`, etc.
+  comme lectures non listées (faux positifs). Nécessite de l'info sémantique non
+  disponible en macro ; tracé comme futur.
+- **Opt-in** : une routine sans clause `modifies:` n'est pas vérifiée (rétrocompatible).
+  **Appels non analysés** en v1 : un appel peut muter une globale non listée et la
+  frame ne le verra pas — pour borner totalement les effets, l'appelé doit lui-même
+  être contracté (composition de contrats = futur). Limitation documentée.
+- Implémentation : `contracts/contexts/handlers/conFrame.nim` (nouveau, `include`
+  dans `handlers.nim`) ; `conProc.nim` pre-scanne/retire `modifies:` avant
+  `contextHandle` (même approche que `throw`/invariants de type) puis lance
+  `checkModifies` (compile-time `error`). Pas de runtime, pas de nouveau mot-clé
+  de section, pas de nouveau defect — compile away en release.
+- [x] TDD : `tests/tframe.nim` (runtime — écritures listées tournent, var param
+  inscriptible, locals/result libres), `tests/tnegative.nim` (compile-time — écriture
+  non listée simple/augmentée rejetée, écritures listées compilent, absence de clause
+  = non vérifié).
+- [x] Multi-backend : C, C++, JS (tframe) + release compiles away.
+- [x] Smoke test : `accuratesums` compile et ses tests passent (pas de régression API).
+- **Vérif** : `nimble test` vert sur 13 fichiers ; pas de régression.
+
+#### Phase M — `Loop_Variant` (terminaison) — à faire
+- `variant: <exprEntier>` dans une boucle : doit décroître strictement et rester ≥ 0
+  à chaque itération (check runtime, lève `LoopVariantDefect`). SPARK prouve la
+  terminaison ; on en a la version runtime. Effort bas.
+- Ajoute `keyVariant` au `Keyword` enum (section légitime des boucles, comme
+  `invariant`) + `ContractKeywordsIter`/`Normal` + `LoopVariantDefect` ; `conLoop.nim`
+  émet le check (gensym prev/cur, réutilise `counterCtxMsg`).
+
+#### Phase L — `Contract_Cases` — à faire
+- `cases: (garde => ensure: …), …` — exactement un cas s'applique, son `ensure`
+  vérifié. Desugar runtime en `if/elsif` sur le garde, chaque branche applique son
+  postcondition. Effort bas-moyen.
+
+#### Phase K — `depends: y => x` — à faire (après J)
+- Relation bipartite entrées→sorties, plus fine que la frame. Check conservatif
+  (sur-approx syntactique) au début. Effort moyen-haut, priorité basse.
+
+#### Phase N — Discipline ghost — à faire
+- Formaliser `ghost var`/`ghost proc` : utilisables only dans les contrats et autre
+  ghost code, interdits dans le body réel, compilés away en release, rejet macro s'ils
+  fuitent hors contrats. Prérequis pour toute preuve future. Étend `ghostCode.nim`.
+
+#### Phase O — « Preuve du pauvre » : folding des conditions constantes — à faire
+- Si une condition `require`/`ensure` est entièrement constante, la `const`-folder ;
+  fausse prouvable → `error` compile-time ; vraie prouvable → droppée. Pas de solveur,
+  juste le const-folding de Nim. Gated `-d:contractsProve`. Effort bas-moyen.
+
+#### Phase P — Émission de VC pour un fragment décidable — moonshot, optionnel
+- Mode `--contracts:prove` émettant du SMT-LIB / Why3 pour les funcs pures (pas de
+  heap, pas d'I/O, boucles avec variant) sur entiers/booléens, déchargées par
+  Z3/Alt-Ergo. Démarrer absurdement étroit (arithmétique linéaire sur `int`).
+- **Honnêtement** : sous-projet de recherche multi-années ; Nim (refs, GC, macros)
+  rend les VCs durs. À envisager seulement comme piste long-terme, idéalement en
+  s'appuyant sur un pont Nim→SMT existant plutôt qu'en reconstruisant un VC-generator.
+  Ne pas le vendre comme objectif ferme.
+
+### 10.3 Trade-offs (à afficher, ne pas mentir sur la cible)
+1. **Ne pas chasser la preuve complète SPARK comme horizon fermé.** Le vrai gains
+   atteignable est la **parité du langage de contrats** (J→N) : les 80 % qui donnent
+   une histoire crédible « DbC Nim à saveur SPARK ». La preuve (P) est un autre métier.
+2. **Phase J d'abord.** Frame conditions = feature SPARK la plus rentable : elle
+   permet la preuve *et* se paie comme doc/analyse sans aucun outil. Tout le reste
+   se construit dessus.
+3. **Positionnement défendable** : « runtime DbC + frame checks statiques » — niche
+   honnête entre Eiffel (runtime pur) et SPARK (preuve complète). C'est le message à
+   porter plutôt que « on devient SPARK ».
+
+### 10.4 Bonnes pratiques transverses (héritées du projet)
+- Defects, pas Exceptions (philosophie SPARK : une violation de contrat est un bug).
+- Tout macro-time, aucun module runtime, architecture `include` conservée.
+- Chaque phase : TDD sous `tests/`, multi-backend C/C++/JS, compile away en release,
+  diagnostics `explainContracts`, smoke test `accuratesums`.
+- Documenter le mapping SPARK dans README au fil des phases livrées.
