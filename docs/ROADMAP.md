@@ -257,7 +257,7 @@ Chaque phase = 1 PR sur le fork, gate `/verify` (CI verte + `accuratesums` compi
 | `Depends` | — | ❌ futur |
 | `Loop_Variant` (terminaison) | `variant:` | ✅ (Phase M) |
 | `Contract_Cases` | `cases:` | ✅ (Phase L) |
-| `Ghost` entities | `ghostCode.nim` (partiel) | ⚠️ Phase N |
+| `Ghost` entities | `ghostCode.nim` (discipline Phase N) | ✅ |
 | **Preuve statique (GNATprove)** | runtime only | ❌ Phase P (moonshot) |
 
 ### 10.2 Phases
@@ -365,10 +365,36 @@ Chaque phase = 1 PR sur le fork, gate `/verify` (CI verte + `accuratesums` compi
   si on obtient de l'info sémantique (macros `typed`, ou un pont vers la
   table de symboles). Priorité basse.
 
-#### Phase N — Discipline ghost — à faire
+#### Phase N — Discipline ghost — résolu, v1
 - Formaliser `ghost var`/`ghost proc` : utilisables only dans les contrats et autre
   ghost code, interdits dans le body réel, compilés away en release, rejet macro s'ils
   fuitent hors contrats. Prérequis pour toute preuve future. Étend `ghostCode.nim`.
+- **Implémentation (v1)** : `collectGhostSyms` parcourt le bloc `contractual` et
+  collecte les noms déclarés dans tout `ghost:` (var/let/const, proc/func/converter/
+  method/iterator/template, type), à toute profondeur (y compris un `ghost:` imbriqué
+  dans un body). `checkGhostLeaks` parcourt chaque routine : les appels de section de
+  contrat (`require`/`ensure`/`invariant`/`variant`/`promise`/`cases`/`throw`/
+  `modifies`) et les blocs `ghost:` sont des sites de référence ghost légitimes
+  (skippés) ; la section `body:` (et tout statement réel non contractuel, p.ex. une
+  proc sans `body:`) est scannée via `scanRealBody` qui rejette tout ident dans
+  `ghostSyms`, en skippant les blocs `ghost:` imbriqués et les routines imbriquées
+  (chacune vérifiée séparément). Rejet macro-time → uniforme debug ET release (le
+  rejet compile-time ne dépend pas du mode). Câblé dans le macro `contractual`
+  (`findCon.nim`) après `stripTypeInvariantCalls`, avant `findContract` (pattern
+  pre-scan, comme les invariants de type). Aucune nouvelle exception (les fuites
+  ghost sont des erreurs de compilation, pas des défauts runtime).
+- **Limitations documentées** : (1) les déclarations `ghost:` hors du bloc
+  `contractual` (siblings module-level) ne sont pas visibles par le macro → non
+  disciplinées (le macro ne voit que son propre bloc) ; pour la discipline, déclarer
+  les ghost dans le bloc. (2) Matching par nom : un local du body qui shadow un nom
+  ghost est flaggé comme fuite (sur-approx conservatrice) — ne pas shadower les noms
+  ghost. (3) Les statements top-level non-ghost/non-routine du bloc (p.ex. un `var`
+  module-level référençant un ghost) sont scannés par `scanRealBody` (donc couverts).
+- **Vérification** : `tests/tghost.nim` (positifs multi-backend C/C++/JS orc+deepcopy
+  + refc) ; `tests/tnegative.nim` suite « Phase N » (rejet d'une ghost var et d'un
+  ghost proc dans le body, no-over-rejection du cas positif). `nimble test` vert.
+  Release : snippet leak-free compile away ; snippet avec fuite rejeté en release
+  aussi (rejet macro uniforme). `explainContracts` sans crash.
 
 #### Phase O — « Preuve du pauvre » : folding des conditions constantes — à faire
 - Si une condition `require`/`ensure` est entièrement constante, la `const`-folder ;

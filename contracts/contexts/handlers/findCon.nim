@@ -69,4 +69,6 @@ macro contractual*(code: untyped): untyped =
   ## the invariant checked at entry/exit automatically.
   let invs = collectTypeInvariants(code)
   stripTypeInvariantCalls(code)
+  let ghostSyms = collectGhostSyms(code)
+  if ghostSyms.len > 0: checkGhostLeaks(code, ghostSyms)
   result = findContract(code, invs)

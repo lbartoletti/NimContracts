@@ -12,3 +12,6 @@ DONE:
     `object of Parent` inherits the parent invariant via conjunction;
     `throw(E): cond` wraps the body in try/except, raising
     ExceptionContractDefect when the condition fails)
+  * add ghost discipline (Phase N: `ghost:` symbols inside a `contractual`
+    block are rejected if referenced from the real `body:`; allowed in
+    contracts and `ghost:` blocks)

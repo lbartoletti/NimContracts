@@ -159,6 +159,19 @@ This module also includes a few non-context tools:
       (no code generated)
 - ``promise`` makes custom contracts
 
+`ghost` symbols (a ``var``/``let``/``const``/``proc``/``func``/... declared in
+a ``ghost:`` block inside a ``contractual`` block) are assertion-lived: they
+exist only when contracts are on, so they may be referenced from contracts
+(``require:``/``ensure:``/``cases:``/``throw:``/``invariant:``/``variant:``/
+``promise:``/``modifies:``) and from other ``ghost:`` blocks (including a
+ghost assignment inside the body, e.g. ``body: ghost: Gflag = false``), but
+not from the real ``body:``. A leak would compile in debug yet break in
+release (the ghost declaration compiles away -> ``undeclared identifier``),
+so the ``contractual`` macro rejects it at compile time, naming the symbol.
+Ghost declarations placed outside the ``contractual`` block are not visible
+to the macro and are therefore not disciplined; matching is by name, so do not
+shadow a ghost name with a local in the body.
+
 ## Documentation
 Contracts can be treated as a part of the signature of the routine
 or type associated with it. Due to that, this module can generate
