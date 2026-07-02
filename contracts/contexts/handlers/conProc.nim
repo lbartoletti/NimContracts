@@ -25,8 +25,34 @@ proc proceduralContract(thisNode: NimNode,
   let modSet = collectModifies(thisNode)
   stripModifies(thisNode)
   checkModifies(thisNode, modSet)
+  # Contract cases (Phase L): pre-scan ``cases:`` out of the body BEFORE
+  # ``contextHandle`` runs ``checkContractual`` (``cases`` is not a section
+  # keyword; its body is a list of sub-cases); store them so the handler can
+  # pass them to ``handle`` which builds the deferred exit check.
+  let casesClauses = collectCases(thisNode)
+  stripCases(thisNode)
   contextHandle(thisNode, @ContractKeywordsProc) do (it: Context):
     it.throws = throws
+    it.cases = casesClauses
+
+    # Contract-case guards/ensures (Phase L) are post-state, like the plain
+    # postcondition, and may reference ``old`` values. ``handle`` collected the
+    # postcondition's old values into ``it.olds`` before the handler ran, but
+    # ``cases`` is only known here (it was pre-scanned by ``conProc``), so merge
+    # the cases' old values in now -- before the var->let rewrite below, so they
+    # are deep-copied too.
+    if it.cases.len > 0:
+      let caseOldSrc = newStmtList()
+      for (g, e) in it.cases:
+        caseOldSrc.add g
+        for c in e: caseOldSrc.add c
+      let caseOlds = getOldValues(caseOldSrc) # nnkVarSection or nil
+      if caseOlds != nil and caseOlds.len > 0:
+        if it.olds == nil or it.olds.kind != nnkVarSection:
+          it.olds = caseOlds.reduceOldValues
+        else:
+          for section in caseOlds: it.olds.add section
+          it.olds = it.olds.reduceOldValues
 
     if it.olds != nil:
       if it.olds.kind == nnkVarSection:

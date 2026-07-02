@@ -256,7 +256,7 @@ Chaque phase = 1 PR sur le fork, gate `/verify` (CI verte + `accuratesums` compi
 | `Global` — **lectures** (`reads:`) | — | ❌ différé (résolution de symboles) |
 | `Depends` | — | ❌ futur |
 | `Loop_Variant` (terminaison) | `variant:` | ✅ (Phase M) |
-| `Contract_Cases` | — | ❌ Phase L |
+| `Contract_Cases` | `cases:` | ✅ (Phase L) |
 | `Ghost` entities | `ghostCode.nim` (partiel) | ⚠️ Phase N |
 | **Preuve statique (GNATprove)** | runtime only | ❌ Phase P (moonshot) |
 
@@ -322,10 +322,34 @@ Chaque phase = 1 PR sur le fork, gate `/verify` (CI verte + `accuratesums` compi
   — refactor conLoop n'a pas cassé tloop/titer).
 - **Vérif** : `nimble test` vert sur 14 fichiers ; pas de régression.
 
-#### Phase L — `Contract_Cases` — à faire
-- `cases: (garde => ensure: …), …` — exactement un cas s'applique, son `ensure`
-  vérifié. Desugar runtime en `if/elsif` sur le garde, chaque branche applique son
-  postcondition. Effort bas-moyen.
+#### Phase L — `Contract_Cases` (résolu, v1)
+- `cases:` déclare un ensemble de cas ``(garde) => ensure: <cond>`` : une
+  postcondition branchée sur les gardes. SPARK prouve disjointness/completeness
+  statiquement ; NimContracts vérifie au runtime qu'**exactement une** garde
+  tient (sinon `ContractCaseDefect` — zéro = completeness, >1 = disjointness),
+  puis l'``ensure`` du cas applicable (sinon `PostConditionDefect`). Les gardes
+  et ``ensure`` peuvent référencer ``old``, ``result`` et les paramètres
+  (évalués à la sortie, defer comme un ``ensure`` simple). Compile away en
+  release. Syntaxe :
+  ``cases: (x == 0): ensure: result == 0; (x > 0): ensure: result == x - 1``.
+- **v1** : ``cases`` est une section proc (procs/funcs/methods/converter),
+  pré-scannée/retirée comme ``throw``/``modifies`` (``cases`` n'est pas un
+  mot-clé de section). Le corps de chaque cas doit être une unique section
+  ``ensure:``. Limitation connue (préexistante, non introduite par la Phase L) :
+  un corps de routine en *expression if* (``body: if c: a else: b``) non réécrit
+  par ``explicitResultBody`` sur le backend JS — ``nnkIfStmt`` n'est pas dans
+  ``ExprResultKinds`` ; utiliser ``result = if c: a else: b`` (affectation
+  explicite) comme pour un ``ensure`` simple.
+- **Impl** : ``handlers/conCases.nim`` (``isCasesCall``/``collectCases``/
+  ``stripCases``/``buildCasesCheck``), ``ContractCaseDefect`` dans
+  ``exceptions.nim``, champ ``Context.cases``, olds fusionnés dans ``conProc``
+  (avant la réécriture var→let), defer de sortie bundle post+cas dans
+  ``handle``.
+- **Vérif** : `tests/tcases.nim` (6 runtime — cas tient, ensure échoue, aucun
+  cas, gardes chevauchantes, ``old``, coexistence avec ``ensure``) ;
+  ``tests/tnegative.nim`` (``cases`` sur boucle rejeté, cas sans ``ensure:``
+  rejeté, forme valide compile). Multi-backend C/C++/JS (orc+deepcopy) + refc,
+  release compile away, ``explainContracts`` sans crash, smoke `accuratesums`.
 
 #### Phase K — `depends: y => x` — à faire (après J)
 - Relation bipartite entrées→sorties, plus fine que la frame. Check conservatif

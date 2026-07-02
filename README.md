@@ -142,6 +142,15 @@ Inside a routine, ``throw(E): cond`` declares an exception contract (see
 (several may appear, alongside `require`/`ensure`/`body`); it states that
 if `E` escapes, `cond` must hold.
 
+Inside a routine, ``cases:`` declares contract cases (SPARK
+`Contract_Cases`): a set of ``(guard): ensure: <cond>`` cases. Exactly one
+guard must hold at exit (else `ContractCaseDefect` -- zero is a
+completeness violation, more than one a disjointness violation), and the
+matching case's `ensure` is then checked (else `PostConditionDefect`).
+Guards and `ensure` may reference ``old`` values, `result` and parameters.
+Like `throw`, it is not a section keyword; it is supported on
+proc/func/method/converter and compiles away in release mode.
+
 ## Other features
 This module also includes a few non-context tools:
 - ``ghost`` makes a block of code active only when contracts are turned on
