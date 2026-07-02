@@ -24,6 +24,20 @@ proc isThrowCall(n: NimNode): bool =
   if n[2].kind != nnkStmtList: return false
   result = true
 
+proc containsOldValue(n: NimNode): bool =
+  ## Whether ``n`` references an ``old`` value (the backtick `` `x` `` syntax,
+  ## parsed as ``nnkAccQuoted``). ``throw`` conditions are evaluated when ``E``
+  ## is caught, where only the *current* state is meaningful; ``old`` values are
+  ## captured before the routine runs and are not wired into the except handler,
+  ## so ``contractInstance`` would silently rewrite `` `x` `` to the current ``x``
+  ## and the condition would evaluate against the wrong state (B3). The guard in
+  ## ``collectThrows`` rejects this clearly rather than producing a silent lie.
+  if n == nil: return false
+  if n.kind == nnkAccQuoted: return true
+  for c in n.children:
+    if c.containsOldValue: return true
+  result = false
+
 proc collectThrows(code: NimNode): seq[(NimNode, NimNode)] =
   ## Collect every ``throw(E): cond`` clause at the top level of a routine body,
   ## returning ``(exceptionTypeNode, condStmtList)`` pairs. Used by ``conProc``
@@ -34,7 +48,12 @@ proc collectThrows(code: NimNode): seq[(NimNode, NimNode)] =
   if stmts == nil: return
   for child in stmts.children:
     if child.isThrowCall:
-      result.add (child[1], child[2])
+      let conds = child[2]
+      if conds.containsOldValue:
+        error("'old' (backtick) is not supported in a throw(E) condition; the " &
+          "condition is evaluated when E is caught, against the current state. " &
+          "Use a var parameter to observe state changes.", child)
+      result.add (child[1], conds)
 
 proc stripThrows(code: NimNode) =
   ## Remove top-level ``throw(E): cond`` clauses from a routine body in place:
