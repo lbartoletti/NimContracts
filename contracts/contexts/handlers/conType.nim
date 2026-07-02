@@ -60,6 +60,17 @@ proc typeFields(td: NimNode): seq[string] =
       if name.kind == nnkIdent: result.add $name
       elif name.kind == nnkSym: result.add name.strVal
 
+proc isPlainObjectTypeDef(td: NimNode): bool =
+  ## Whether ``td`` is ``type T = object ...`` (a plain object, not
+  ## ``ref object``, ``distinct``, ``tuple`` or ``enum``). Type invariants
+  ## (Phase H/I) are only supported on plain objects: ``typeFields``/``parentTypeOf``
+  ## look at ``td[2] == nnkObjectTy``, so a ``ref object`` (``td[2] == nnkRefTy``)
+  ## would silently yield no fields and a broken invariant. The guard in
+  ## ``collectTypeInvariants`` turns that into a clear error instead.
+  if td.kind != nnkTypeDef: return false
+  if td.len < 3: return false
+  result = td[2].kind == nnkObjectTy
+
 proc blockStatements(code: NimNode): NimNode =
   ## The statement list to scan for a ``contractual`` entity. For the block
   ## form ``contractual: <stmts>``, ``code`` is itself the ``nnkStmtList``; for
@@ -130,6 +141,7 @@ proc collectTypeInvariants(code: NimNode): Table[string, TypeInvariant] =
   var ownFields = initTable[string, seq[string]]()
   var parentOf = initTable[string, string]()
   var ownInvBody = initTable[string, NimNode]()
+  var isPlainObject = initTable[string, bool]()
   for child in stmts.children:
     if child.kind == nnkTypeSection:
       for td in child.children:
@@ -137,6 +149,7 @@ proc collectTypeInvariants(code: NimNode): Table[string, TypeInvariant] =
           let nm = td.typeNameOf
           if nm.len > 0:
             ownFields[nm] = td.typeFields
+            isPlainObject[nm] = td.isPlainObjectTypeDef
             let parent = td.parentTypeOf
             if parent.len > 0:
               parentOf[nm] = parent
@@ -144,10 +157,16 @@ proc collectTypeInvariants(code: NimNode): Table[string, TypeInvariant] =
       let nm = $child[1]
       ownInvBody[nm] = child[2]
   # an invariant(T) with no matching type decl is an error (unchanged).
+  # an invariant(T) on a non-plain-object (ref object, distinct, tuple, enum)
+  # is a silent footgun: typeFields/parentTypeOf see no nnkObjectTy, so the
+  # invariant would compile to a broken/no-op check. Reject it clearly (B2).
   for nm, body in ownInvBody:
     if not ownFields.hasKey(nm):
       error("type invariant for '" & nm &
         "' but no 'type " & nm & " = object' declared in this contractual block")
+    elif not isPlainObject[nm]:
+      error("type invariant for '" & nm & "' requires 'type " & nm &
+        " = object ...'; 'ref object', 'distinct', 'tuple' and 'enum' are not supported")
   # effective invariant for every declared type that has one (own or inherited).
   for nm in ownFields.keys:
     let ti = nm.effectiveInvariant(ownFields, parentOf, ownInvBody)
