@@ -258,6 +258,7 @@ Chaque phase = 1 PR sur le fork, gate `/verify` (CI verte + `accuratesums` compi
 | `Loop_Variant` (terminaison) | `variant:` | ✅ (Phase M) |
 | `Contract_Cases` | `cases:` | ✅ (Phase L) |
 | `Ghost` entities | `ghostCode.nim` (discipline Phase N) | ✅ |
+| Preuve du pauvre (const-fold) | `-d:contractsProve` (Phase O) | ✅ (v1) |
 | **Preuve statique (GNATprove)** | runtime only | ❌ Phase P (moonshot) |
 
 ### 10.2 Phases
@@ -396,10 +397,37 @@ Chaque phase = 1 PR sur le fork, gate `/verify` (CI verte + `accuratesums` compi
   Release : snippet leak-free compile away ; snippet avec fuite rejeté en release
   aussi (rejet macro uniforme). `explainContracts` sans crash.
 
-#### Phase O — « Preuve du pauvre » : folding des conditions constantes — à faire
+#### Phase O — « Preuve du pauvre » : folding des conditions constantes — résolu, v1
 - Si une condition `require`/`ensure` est entièrement constante, la `const`-folder ;
   fausse prouvable → `error` compile-time ; vraie prouvable → droppée. Pas de solveur,
   juste le const-folding de Nim. Gated `-d:contractsProve`. Effort bas-moyen.
+- **Implémentation (v1)** : `contractInstance` (`contractConds.nim`) branche sur
+  `defined(contractsProve)`. En mode prove, chaque condition est emballée par
+  `buildProveTriage` qui émet :
+  `when compiles(foldToBool(cond)): when not foldToBool(cond): static:
+  doAssert(false, "provably false contract: <cond>") (else: rien — prouvable vraie,
+  check runtime droppé) else: if not(cond): raise (non-constante → check runtime)`.
+  `foldToBool(cond: static[bool])` (template interne, `ghostCode.nim`, non exporté,
+  référencé via `bindSym`) force Nim à const-folder `cond` ; `compiles(foldToBool(cond))`
+  détecte la constance, `foldToBool(cond)` relit la valeur. Uniforme pour tout type de
+  contrat (pre/post/invariant/cases/throw/promise) car tout passe par `contractInstance`.
+  Le triage est assertion-lived (emballé dans le `ghost` des callers) → actif en debug,
+  compile away en release (comme tout contrat). Aucune nouvelle exception (la preuve
+  faux → compile error `AssertionDefect` avec message, pas un défaut runtime).
+- **Limitations documentées** : (1) Pas de solveur — seule une condition *entièrement*
+  constante est prouvée ; toute dépendance runtime retombe sur le check runtime (grâce
+  au triage, pas d'erreur bruyante). (2) Le mode prove n'agit qu'en debug (les contrats
+  disparaissent en release) ; `-d:release -d:contractsProve` = pas de prove (cohérent).
+  (3) Une condition constante non-bool mal formée retombe sur runtime (edge ; les
+  contrats sont booléens). (4) Pas d'analyse de boucles/variant au-delà du check runtime
+  existant (la « preuve » est strictement le const-folding Nim).
+- **Vérification** : `tests/tprove.nim` (comportement prove OFF, multi-backend
+  C/C++/JS orc+deepcopy + refc, dans `nimble test`) ; `tests/tnegative.nim` suite
+  « Phase O » (compilation avec `-d:contractsProve` : provably-false → erreur compile
+  avec « provably false », provably-true → compile (droppé), non-constante → compile
+  (runtime fallback), prove OFF → compile (runtime)). `nimble test` vert (prove OFF par
+  défaut = aucun changement de comportement). Release : tprove compile away ;
+  release+prove = pas de prove (ghost-wrappé). `explainContracts` sans crash.
 
 #### Phase P — Émission de VC pour un fragment décidable — moonshot, optionnel
 - Mode `--contracts:prove` émettant du SMT-LIB / Why3 pour les funcs pures (pas de

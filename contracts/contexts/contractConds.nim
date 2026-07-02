@@ -86,22 +86,58 @@ proc counterCtxMsg(sym: NimNode): NimNode {.compileTime.} =
   result = strConcat(newStrLitNode(" (iteration="),
     strConcat(newNimNode(nnkPrefix).add(ident"$", sym), newStrLitNode(")")))
 
+proc buildProveTriage(newCond, sig, staticMsgLit: NimNode): NimNode {.compileTime.} =
+   ## Phase O const-fold proof triage for one condition. Emits:
+   ##
+   ## .. code-block:: nim
+   ##   when compiles(foldToBool(newCond)):
+   ##     when not foldToBool(newCond):           # constant & false
+   ##       static: doAssert(false, "<provably false ...>")
+   ##     # constant & true: nothing -- proven, runtime check dropped
+   ##   else:                                      # non-constant
+   ##     if not(newCond): raise                    # runtime check
+   ##
+   ## ``compiles(foldToBool(newCond))`` is true iff Nim can constant-fold the
+   ## condition; ``foldToBool`` then reads the folded value back. The triage is
+   ## emitted inside the assertion-lived (ghost) check, so it is active in
+   ## debug and compiles away in release like every other contract. Gated by
+   ## ``-d:contractsProve`` (see ``contractInstance``).
+   let foldCall = newCall(bindSym("foldToBool"), newCond)
+   let notFold = newNimNode(nnkPrefix).add(ident"not",
+      newCall(bindSym("foldToBool"), newCond))
+   let staticErr = newNimNode(nnkStaticStmt).add(
+      newCall(ident"doAssert", newLit(false), staticMsgLit))
+   let innerWhen = newNimNode(nnkWhenStmt).add(
+      newNimNode(nnkElifBranch).add(notFold, staticErr))
+   let runtimeIf = newNimNode(nnkIfStmt).add(
+      newNimNode(nnkElifBranch).add(newCond.prefix("not"), sig))
+   result = newNimNode(nnkWhenStmt).add(
+      newNimNode(nnkElifBranch).add(newCall(ident"compiles", foldCall),
+         innerWhen),
+      newNimNode(nnkElse).add(runtimeIf))
+
 proc contractInstance(exceptionName, code: NimNode,
                        ctxMsg: NimNode = nil): NimNode =
    ## Makes a list of simple assert-like contracts. ``ctxMsg`` is an optional
    ## runtime string expression appended to each defect message (used by
    ## loop/iterator invariants to show the iteration count); ``nil`` for
    ## proc pre/post and ``promise`` (they run once, no iteration context).
+   ##
+   ## Phase O: when ``-d:contractsProve`` is set, each condition is wrapped in
+   ## a const-fold triage (``buildProveTriage``) -- provably-true constant
+   ## conditions are dropped, provably-false ones are a compile error, and
+   ## non-constant ones keep the runtime check. When off (default), the plain
+   ## ``if not(cond): raise`` chain is emitted as before.
    if (code.len == 0):
       result = nil
    else:
-      result = newNimNode(nnkIfStmt)
+      let prove = defined(contractsProve)
+      result = if prove: newStmtList() else: newNimNode(nnkIfStmt)
 
       for cond in code:
          let newCond = cond.oldValToIdent
-         let baseStr = ContractViolatedStr %
-            [($cond.toStrLit).unindent(60).replace("\n", " "),
-            cond.lineinfo]
+         let srcStr = ($cond.toStrLit).unindent(60).replace("\n", " ")
+         let baseStr = ContractViolatedStr % [srcStr, cond.lineinfo]
          # The defect message is the base text plus the runtime values of the
          # operands (issue #14): ``broke '...' at ... [lhs=<v>, rhs=<v>]``,
          # plus the optional context (iteration count) when provided.
@@ -119,10 +155,14 @@ proc contractInstance(exceptionName, code: NimNode,
                newNimNode(nnkElse).
                   add(newLit(true)))
 
-         result.
-            add(newNimNode(nnkElifBranch).
-               add(newCond.prefix("not")).
-               add(sig))
+         if prove:
+            result.add buildProveTriage(newCond, sig,
+               newLit("provably false contract: " & srcStr))
+         else:
+            result.
+               add(newNimNode(nnkElifBranch).
+                  add(newCond.prefix("not")).
+                  add(sig))
 
 macro contractInstanceMacro(exceptionName, code: untyped): untyped =
    ghost:
