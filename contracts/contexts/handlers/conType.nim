@@ -10,17 +10,6 @@
 # Matching is by type name (string): aliases/generics and types declared in a
 # different ``contractual`` block are not supported (documented limitation).
 #
-# Type invariants (Phase H)
-#
-# A type declares an invariant over its fields with a top-level
-# ``invariant(T): <expr over fields>`` call inside a ``contractual`` block. The
-# ``contractual`` macro pre-scans the block to build a ``TypeInvariant`` map,
-# strips those calls, then injects invariant checks into the routines of the
-# same block whose signature touches ``T`` (handled in ``conProc``).
-#
-# Matching is by type name (string): aliases/generics and types declared in a
-# different ``contractual`` block are not supported (documented limitation).
-#
 
 proc isTypeInvariantCall(n: NimNode): bool =
   ## Whether ``n`` is a top-level ``invariant(T): <expr>`` call:
