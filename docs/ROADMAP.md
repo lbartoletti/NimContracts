@@ -351,9 +351,19 @@ Chaque phase = 1 PR sur le fork, gate `/verify` (CI verte + `accuratesums` compi
   rejeté, forme valide compile). Multi-backend C/C++/JS (orc+deepcopy) + refc,
   release compile away, ``explainContracts`` sans crash, smoke `accuratesums`.
 
-#### Phase K — `depends: y => x` — à faire (après J)
-- Relation bipartite entrées→sorties, plus fine que la frame. Check conservatif
-  (sur-approx syntactique) au début. Effort moyen-haut, priorité basse.
+#### Phase K — `depends: y => x` — différée (même mur que `reads:`)
+- Relation bipartite entrées→sorties, plus fine que la frame. **Différée** : un
+  check `depends:` exact doit, pour chaque sortie, déterminer de quels *intrants*
+  (lectures globales + paramètres) elle dépend — ce qui exige de distinguer un
+  ident référencé qui est une lecture globale d'un appel de routine / type /
+  const / enum. C'est exactement le mur de résolution de symboles qui a fait
+  différer `reads:` en Phase J (une macro sur AST `untyped` n'a pas cette info
+  sémantique). Une version sur-approximée flaggerait `f`, `len`, `echo` comme
+  dépendances non déclarées (faux positifs inutilisables) ; une version
+  sous-approximée manquerait de vraies dépendances (faux négatifs, non-sound).
+  Cohérent avec la décision Phase J : on ne livre pas un check cassé. À revoir
+  si on obtient de l'info sémantique (macros `typed`, ou un pont vers la
+  table de symboles). Priorité basse.
 
 #### Phase N — Discipline ghost — à faire
 - Formaliser `ghost var`/`ghost proc` : utilisables only dans les contrats et autre
