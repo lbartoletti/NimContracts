@@ -208,6 +208,46 @@ contractual:
 echo p(5)
 """
 
+# Ghost discipline (Phase N): a symbol declared in a ``ghost:`` block may not be
+# referenced from the real ``body:`` (it compiles away in release, so such a
+# leak would surface as a confusing "undeclared identifier" only in release).
+# The macro rejects it at compile time in debug, naming the leaked symbol.
+const ghostVarLeakInBody = """
+import contracts
+contractual:
+  ghost:
+    var Gflag = true
+  proc p() =
+    require: Gflag
+    body:
+      Gflag = false
+p()
+"""
+
+const ghostProcLeakInBody = """
+import contracts
+contractual:
+  ghost:
+    proc ghostFn(): bool = true
+  proc p(): bool =
+    require: ghostFn()
+    body: ghostFn()
+echo p()
+"""
+
+const ghostPositive = """
+import contracts
+contractual:
+  ghost:
+    var Gflag = true
+  proc p() =
+    require: Gflag
+    body:
+      ghost:
+        Gflag = false
+p()
+"""
+
 proc compile(snippet: string): tuple[output: string, exitCode: int] =
   ## Compile ``snippet`` (written to a temp file) with the suite's compiler,
   ## returning the combined stdout+stderr and the exit code.
@@ -305,5 +345,24 @@ suite "Phase L: cases: contract cases":
 
   test "well-formed cases: still compiles (no over-rejection)":
     let (outp, code) = compile(casesPositive)
+    check code == 0
+    check "Error" notin outp
+
+
+suite "Phase N: ghost discipline":
+  test "a ghost var referenced in the real body is rejected":
+    let (outp, code) = compile(ghostVarLeakInBody)
+    check code != 0
+    check "ghost" in outp
+    check "Gflag" in outp
+
+  test "a ghost proc called in the real body is rejected":
+    let (outp, code) = compile(ghostProcLeakInBody)
+    check code != 0
+    check "ghost" in outp
+    check "ghostFn" in outp
+
+  test "ghost symbols used only in contracts/ghost blocks still compile":
+    let (outp, code) = compile(ghostPositive)
     check code == 0
     check "Error" notin outp
