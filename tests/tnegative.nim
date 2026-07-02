@@ -19,7 +19,7 @@
 import std/[os, osproc, strutils, unittest]
 
 const
-  root = currentSourcePath.parentDir.parentDir  # repo root (tests/ -> repo)
+  root = currentSourcePath.parentDir.parentDir # repo root (tests/ -> repo)
   nim = getCurrentCompilerExe()
 
 # Snippets compiled as standalone files. ``--noNimblePath`` + ``--path:root``
@@ -166,6 +166,48 @@ contractual:
       i += 1
 """
 
+# Contract cases (Phase L): ``cases:`` is a proc section (not a loop section),
+# and each case must be a single ``ensure:`` section.
+const casesOnLoop = """
+import contracts
+contractual:
+  var i = 0
+  while i < 3:
+    cases:
+      (i == 0):
+        ensure: i == 0
+    body:
+      i += 1
+"""
+
+const casesCaseWithoutEnsure = """
+import contracts
+contractual:
+  proc p(x: int): int =
+    cases:
+      (x == 0):
+        result == 0
+    body:
+      x
+p(0)
+"""
+
+const casesPositive = """
+import contracts
+contractual:
+  proc p(x: int): int =
+    require:
+      x >= 0
+    cases:
+      (x == 0):
+        ensure: result == 0
+      (x > 0):
+        ensure: result == x - 1
+    body:
+      if x == 0: 0 else: x - 1
+echo p(5)
+"""
+
 proc compile(snippet: string): tuple[output: string, exitCode: int] =
   ## Compile ``snippet`` (written to a temp file) with the suite's compiler,
   ## returning the combined stdout+stderr and the exit code.
@@ -248,3 +290,20 @@ suite "Phase M: variant: loop variant":
     check code != 0
     check "variant" in outp
     check "exactly one" in outp
+
+
+suite "Phase L: cases: contract cases":
+  test "cases: on a loop is rejected (proc section only)":
+    let (outp, code) = compile(casesOnLoop)
+    check code != 0
+    check "cases" in outp
+
+  test "a case without an ensure: section is rejected":
+    let (outp, code) = compile(casesCaseWithoutEnsure)
+    check code != 0
+    check "ensure" in outp
+
+  test "well-formed cases: still compiles (no over-rejection)":
+    let (outp, code) = compile(casesPositive)
+    check code == 0
+    check "Error" notin outp

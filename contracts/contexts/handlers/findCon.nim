@@ -3,7 +3,8 @@
 # finding contracts
 #
 proc findContract(thisNode: NimNode,
-                  invs: Table[string, TypeInvariant] = initTable[string, TypeInvariant]()): NimNode =
+                  invs: Table[string, TypeInvariant] = initTable[string,
+                      TypeInvariant]()): NimNode =
   ## Finds contractual entities inside 'contractual' block.
   ##
   ## ``invs`` is the type-invariant map built by the ``contractual`` macro's
@@ -29,6 +30,12 @@ proc findContract(thisNode: NimNode,
       # body. Reaching here means it is misplaced (top-level block, nested in a
       # non-routine construct, or in an iterator/loop -- unsupported in v1).
       error("throw(E): cond may only be used inside a proc/func/method/converter",
+            result)
+    elif result.isCasesCall:
+      # ``cases:`` is consumed by ``conProc`` at the top of a routine body.
+      # Reaching here means it is misplaced (top-level block, nested in a
+      # non-routine construct, or in an iterator/loop -- unsupported in v1).
+      error("cases: may only be used inside a proc/func/method/converter",
             result)
   else:
     for i in 0 .. thisNode.len - 1:
