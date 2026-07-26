@@ -35,6 +35,31 @@ proc explicitResultBody(impl: NimNode): NimNode {.compileTime.} =
   elif impl.kind in ExprResultKinds:
     result = newStmtList(newAssignment(ident"result", impl))
 
+proc wrapWithRaisedFlag(body, flag: NimNode): NimNode {.compileTime.} =
+  ## Wrap ``body`` in ``try: body except Exception: flag = true; raise``.
+  ##
+  ## The ``except`` branch sets the shared ``flag`` then re-raises the
+  ## in-flight exception unchanged. The deferred exit checks (postcondition /
+  ## type-invariant exit / contract-cases) read the same flag and skip when it
+  ## is set, so a postcondition never observes a partially-initialised
+  ## ``result`` and raise ``PostConditionDefect`` — which would mask the real
+  ## exception (e.g. ``OverflowDefect`` / ``ValueError`` from a domain guard
+  ## raised mid-body). On normal return (including early ``return``) the flag
+  ## stays false and the exit checks run as before.
+  ##
+  ## ``func``-safe: ``try``/``except``/``raise`` carry no ``.noSideEffect``
+  ## penalty (raising is not a side effect), unlike ``getCurrentException()``
+  ## which is annotated ``.sideEffect`` and breaks ``func`` bodies. The whole
+  ## wrapper is emitted only in debug (ghost-gated at the call site); in release
+  ## the deferred checks are stripped, the flag is unused, and the wrapper is
+  ## not generated — zero overhead.
+  let bodyStmts = if body.kind == nnkStmtList: body else: newStmtList(body)
+  let exceptBody = newStmtList(
+    newAssignment(flag, newLit(true)),
+    newTree(nnkRaiseStmt, newNimNode(nnkEmpty)))
+  result = newTree(nnkTryStmt, bodyStmts,
+                   newTree(nnkExceptBranch, ident"Exception", exceptBody))
+
 proc routineHasResult(ct: Context): bool =
   ## Whether the entity owns a ``result`` variable (proc/func/converter/method
   ## returning a non-void value). Iterators, templates and macros are
@@ -67,10 +92,26 @@ proc handle(ct: Context, handler: proc(ct: Context) {.closure.}): NimNode =
   result = newStmtList(ct.head)
   let docs = ct.genDocs()
 
+  # Shared "body raised" flag for the deferred exit checks. Allocated only
+  # when at least one exit check exists (postcondition / contract-cases /
+  # type-invariant exit); stays ``nil`` otherwise and in release (ghost
+  # strips the exit checks, so the flag and the body wrapper are not emitted
+  # either). Threaded through both the deferred checks (read here) and the
+  # body wrapper (set in the declaration block below).
+  var raisedFlag: NimNode = nil
+
   ghost do:
     if ct.pre != nil:
       ct.pre = contractInstance(
         ident(PreConditionDefect.name), ct.pre)
+
+    let hasExitCheck = ct.post != nil or ct.cases.len > 0 or
+                       ct.typeInvExit != nil
+    if hasExitCheck:
+      # Declare ``var contractRaised = false`` once, before the defers, so all
+      # exit checks share it.
+      raisedFlag = genSym(nskVar, "contractRaised")
+      result.add newVarStmt(raisedFlag, newLit(false))
 
     if ct.post != nil or ct.cases.len > 0:
       # The exit check (deferred) bundles the plain postcondition and the
@@ -84,7 +125,19 @@ proc handle(ct: Context, handler: proc(ct: Context) {.closure.}): NimNode =
           exitBody.add postCondNode
       if ct.cases.len > 0:
         exitBody.add buildCasesCheck(ct.cases)
-      ct.post = newTree(nnkDefer, exitBody)
+      # Postconditions / contract-cases describe behaviour on *normal*
+      # return. Nim's ``defer`` also runs during exception unwinding, which
+      # would let the deferred check observe a partially-initialised
+      # ``result`` (the body raised before assigning it) and raise
+      # ``PostConditionDefect`` — masking the real exception (e.g.
+      # ``OverflowDefect`` / ``ValueError`` from a domain guard). Guard the
+      # whole exit check with ``if not contractRaised:`` so it is skipped
+      # while an exception is in flight; the in-flight exception then
+      # propagates unmasked. The flag is set by the body wrapper
+      # (``wrapWithRaisedFlag``) in the declaration block below. The entire
+      # defer is ghost-stripped in release, so no overhead there.
+      let guardedExit = newIfStmt((newCall(ident"not", raisedFlag), exitBody))
+      ct.post = newTree(nnkDefer, guardedExit)
 
     if ct.typeInvEntry != nil:
       ct.typeInvEntry = contractInstance(
@@ -93,7 +146,12 @@ proc handle(ct: Context, handler: proc(ct: Context) {.closure.}): NimNode =
     if ct.typeInvExit != nil:
       let typeInvExitNode = contractInstance(
         ident(InvariantDefect.name), ct.typeInvExit)
-      ct.typeInvExit = newTree(nnkDefer, typeInvExitNode)
+      # Same exception-unwind guard as the postcondition exit check: a type
+      # invariant exit check must not fire (and mask the real exception)
+      # while an exception is propagating through the deferred scope.
+      let guardedInvExit = newIfStmt(
+        (newCall(ident"not", raisedFlag), typeInvExitNode))
+      ct.typeInvExit = newTree(nnkDefer, guardedInvExit)
 
     if ct.olds != nil:
       result.add ct.olds
@@ -137,9 +195,16 @@ proc handle(ct: Context, handler: proc(ct: Context) {.closure.}): NimNode =
     # Exception contracts (Phase I): wrap the body in a ``try/except`` with
     # one branch per ``throw(E): cond``. Ghost-gated so it compiles away in
     # release (no try/except overhead; the clauses were already stripped).
+    # The exit-check flag wrapper (``wrapWithRaisedFlag``) is applied here too:
+    # it must wrap the (possibly throw-wrapped) body so the ``except`` sets the
+    # flag before the in-flight exception propagates to the deferred checks.
+    # Only emitted when an exit check exists (``raisedFlag != nil``); in
+    # release the flag is ``nil`` and nothing is generated.
     ghost do:
       if ct.throws.len > 0:
         tmp = wrapThrows(tmp, ct.throws)
+      if raisedFlag != nil:
+        tmp = wrapWithRaisedFlag(tmp, raisedFlag)
     do:
       discard
     # Place the doc comment as the first child of the routine body so that
