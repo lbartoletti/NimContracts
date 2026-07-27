@@ -27,13 +27,34 @@ proc explicitResultBody(impl: NimNode): NimNode {.compileTime.} =
   ## ``defer``, make the implicit result explicit: ``result = expr``. Only
   ## unambiguous expression node kinds are rewritten, so statements and
   ## already-explicit ``result =`` assignments are left untouched.
+  ##
+  ## ``ExprResultKinds`` is a syntactic guess: at this point the body is
+  ## untyped AST, so a ``nnkCall``/``nnkDotExpr`` tail statement might be a
+  ## void call used for its side effect (e.g. ``result.trim()`` mutating
+  ## ``result`` in place) rather than a value-producing expression. Blindly
+  ## emitting ``result = result.trim()`` fails to compile (void has no type
+  ## to assign). Defer the decision to the generated code's own compile time
+  ## with ``when compiles(...)``: assign only when the assignment itself
+  ## type-checks, otherwise fall back to the bare statement — preserving
+  ## both the JS-backend fix (bare ``result``, or a genuine value expression)
+  ## and correctness for void tail calls.
   result = impl
   if impl.kind == nnkStmtList and impl.len > 0:
     let last = impl.len - 1
     if impl[last].kind in ExprResultKinds:
-      impl[last] = newAssignment(ident"result", impl[last])
+      let expr = impl[last]
+      impl[last] = quote do:
+        when compiles((result = `expr`)):
+          result = `expr`
+        else:
+          `expr`
   elif impl.kind in ExprResultKinds:
-    result = newStmtList(newAssignment(ident"result", impl))
+    let expr = impl
+    result = newStmtList(quote do:
+      when compiles((result = `expr`)):
+        result = `expr`
+      else:
+        `expr`)
 
 proc wrapWithRaisedFlag(body, flag: NimNode): NimNode {.compileTime.} =
   ## Wrap ``body`` in ``try: body except Exception: flag = true; raise``.
