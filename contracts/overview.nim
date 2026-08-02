@@ -191,25 +191,27 @@
 ##
 ## Exception awareness
 ## -------------------
-## As for now, contracts cannot refer to exceptions, although it is planned
-## for future versions to enable such a feature. In core Nim, it is possible
-## to inform about what types of exceptions can be throw in the callable.
-## However, there is no possibility to express what conditions should be
-## met for these exceptions to be thrown. Additionally, it should be
-## possible to specify what conditions will be true if an exception raises
-## (notice they are not necessarily the same conditions).
-## 
+## Contracts can refer to exceptions via ``throw(E): cond`` (see the `proc`
+## CoCo's ``proc``/``func``/``method``/``converter`` support): if ``E``
+## escapes the routine, ``cond`` must hold, else ``ExceptionContractDefect``
+## replaces it. What remains future work: `` `old` `` values in a
+## ``throw`` condition, and exception contracts on iterators/loops.
+##
 ## Object-Oriented Contracts
 ## -------------------------
-## New context `type` is planned for future versions. With it's introduction
-## both `proc` and `loop` contexts will be changed to force object-oriented
-## rules. For now, user should follow them manually.
-## 
+## The `type` CoCo (see `Contractual context`_) supports ``invariant(T):``
+## type invariants, including inheritance along ``object of Parent`` (a
+## subtype's effective invariant conjoins the parent's with its own). What
+## remains manual: contract inheritance for ordinary ``proc``/``method``
+## overriding (weakening ``require``, strengthening ``ensure`` down a
+## hierarchy) -- Nim has no routine binding outside ``method``, so this is
+## not automated.
+##
 ## ============== ============ =============
 ##     contract    containing   inheritance
 ## ============== ============ =============
-## type invariant     added          ?
+## type invariant     added        added
 ##  pre-condition     added     alternative
 ## loop invariant     added        added
-## post-condition     added        added
+## post-condition     added       manual
 ## ============== ============ =============
