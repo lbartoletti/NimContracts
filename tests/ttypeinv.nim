@@ -1,5 +1,5 @@
 #
-# Regression tests for Phase H: type invariants.
+# Regression tests for type invariants.
 #
 # A type declares an invariant over its fields via a top-level
 # ``invariant(T): <expr over fields>`` call in a ``contractual`` block. The
@@ -58,6 +58,15 @@ contractual:
     ## ``func`` returning ``Counter`` (no side effects) -> invariant at exit.
     body:
       Counter(x: a, y: a)
+
+  proc sumWithLog(c: Counter; log: seq[int]): int =
+    ## A non-ident parameter type (``seq[int]``) alongside a type-invariant
+    ## parameter must not crash the invariant scan (it can never match a
+    ## plain-object invariant, so it is simply skipped).
+    ensure:
+      result == c.x + c.y
+    body:
+      c.x + c.y
 
 
 suite "type invariant is checked on construction (return T)":
@@ -120,3 +129,7 @@ suite "type invariant is checked on value parameters (T)":
       fail()
     except InvariantDefect:
       discard
+
+  test "a seq[int] parameter alongside a type-invariant parameter does not crash the scan":
+    let c = newCounter(4, 4)
+    check sumWithLog(c, @[1, 2, 3]) == 8
