@@ -7,7 +7,7 @@ import contracts
 
 suite "iterator contracts (#23) — no invariant":
   test "contractual iterator yields all values":
-    iterator countUp(a, b: int): int {.contractual.} =
+    iterator contractualCountUp(a, b: int): int {.contractual.} =
       require:
         a <= b
       body:
@@ -15,12 +15,12 @@ suite "iterator contracts (#23) — no invariant":
           yield i
 
     var collected: seq[int] = @[]
-    for i in countUp(1, 5):
+    for i in contractualCountUp(1, 5):
       collected.add(i)
     check collected == @[1, 2, 3, 4, 5]
 
   test "contractual iterator precondition violation raises":
-    iterator countUp(a, b: int): int {.contractual.} =
+    iterator contractualCountUp(a, b: int): int {.contractual.} =
       require:
         a <= b
       body:
@@ -28,7 +28,7 @@ suite "iterator contracts (#23) — no invariant":
           yield i
 
     expect(PreConditionDefect):
-      for i in countUp(5, 1):
+      for i in contractualCountUp(5, 1):
         discard i
 
   test "contractual iterator with postcondition":
@@ -67,25 +67,24 @@ suite "iterator contracts (#23) — invariant":
       collected.add(p)
     check collected == @[(1, 2), (3, 4)]
 
-  test "invariant violation raises":
+  test "invariant violation on a later yield raises LoopInvariantDefect":
     iterator badAdj(a: openArray[int]): (int, int) {.contractual.} =
       require:
         a.len >= 2
       invariant:
-        a.len >= 2
+        i < 2
       body:
         var i = 0
         while i + 1 < a.len:
           yield (a[i], a[i + 1])
           i += 2
 
-    # `a.len >= 2` always holds here, so this mainly exercises the invariant
-    # check path being injected per-yield without raising spuriously.
     let data = [1, 2, 3, 4]
     var collected: seq[(int, int)] = @[]
-    for p in badAdj(data):
-      collected.add(p)
-    check collected == @[(1, 2), (3, 4)]
+    expect(LoopInvariantDefect):
+      for p in badAdj(data):
+        collected.add(p)
+    check collected == @[(1, 2)]  # raises before the 2nd yield is collected
 
 suite "iterator contracts — invariant referencing old values (`` `yielded ``)":
   # Old values in iterator invariants rely on ``system.deepCopy``; under Nim

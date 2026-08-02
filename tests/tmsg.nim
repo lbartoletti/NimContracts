@@ -30,6 +30,26 @@ suite "defect messages show runtime values (#14)":
       check e.msg.contains("=42")              # lhs runtime value (result)
       check e.msg.contains("=43")              # rhs runtime value (`x` + 1)
 
+  test "require with 'is'/'of' comparisons still compiles (type operand, not bound as a value)":
+    type Base = object of RootObj
+    type Derived = object of Base
+    proc useIs(x: int): int {.contractual.} =
+      require:
+        x is int
+      body:
+        x
+    proc useOf(b: Base): int {.contractual.} =
+      require:
+        b of Derived
+      body:
+        0
+    check useIs(3) == 3
+    try:
+      discard useOf(Base())
+      fail()
+    except PreConditionDefect:
+      discard
+
   test "precondition shows both operands' values":
     proc sqrt(x: int): int {.contractual.} =
       require:
@@ -44,16 +64,6 @@ suite "defect messages show runtime values (#14)":
       check e.msg.contains("=-7")
 
   test "loop invariant shows the shrinking operands":
-    var a = 0
-    var b = 4
-    expect LoopInvariantDefect:
-      contractual:
-        while a < b:
-          invariant:
-            (b - a) < `b - a`
-          body:
-            discard  # does not shrink -> violates strict-shrink on 2nd iter
-    # The message is produced; check it carries the operands when captured.
     var a2 = 0
     var b2 = 4
     try:
@@ -63,6 +73,7 @@ suite "defect messages show runtime values (#14)":
             (b2 - a2) < `b2 - a2`
           body:
             discard
+      fail()
     except LoopInvariantDefect as e:
       check e.msg.contains("b2 - a2")
       check e.msg.contains("=4")  # both operands are 4 on the failing iter
@@ -158,4 +169,4 @@ suite "defect messages show the iteration count for invariants (#14 context)":
     except LoopInvariantDefect as e:
       # Both the operand value and the iteration count should be present.
       check "iteration=" in e.msg
-      check "=3" in e.msg  # i==3 on the 4th iteration (operand value 3)
+      check "i=3" in e.msg  # i==3 on the 4th iteration (operand value 3)
