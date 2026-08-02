@@ -6,26 +6,26 @@ proc proceduralContract(thisNode: NimNode,
                         invs: Table[string, TypeInvariant]): NimNode =
   ## Handles contracts for procedures, converters, methods and funcs.
   ##
-  ## Also injects type-invariant checks (Phase H) for parameters and the
+  ## Also injects type-invariant checks for parameters and the
   ## return type whose type matches a type invariant declared in the same
   ## ``contractual`` block:
   ##   - ``var T`` parameter -> invariant checked at entry AND at exit (defer)
   ##   - ``T`` value parameter -> invariant checked at entry only
   ##   - return type ``T``    -> invariant checked at exit (defer) on ``result``
-  # Exception contracts (Phase I): pre-scan ``throw(E): cond`` clauses out of
+  # Exception contracts: pre-scan ``throw(E): cond`` clauses out of
   # the body BEFORE ``contextHandle`` runs ``checkContractual`` (``throw`` is
   # not a section keyword); store them so the handler can pass them to ``handle``
   # which wraps the body in a try/except.
   let throws = collectThrows(thisNode)
   stripThrows(thisNode)
-  # Frame conditions (Phase J, v1): pre-scan ``modifies:`` out of the body
+  # Frame conditions (v1): pre-scan ``modifies:`` out of the body
   # BEFORE ``contextHandle`` runs ``checkContractual`` (``modifies`` is not a
   # section keyword), then run the compile-time write-frame check. Opt-in: a
   # routine with no ``modifies:`` clause is unchecked (backward compatible).
   let modSet = collectModifies(thisNode)
   stripModifies(thisNode)
   checkModifies(thisNode, modSet)
-  # Contract cases (Phase L): pre-scan ``cases:`` out of the body BEFORE
+  # Contract cases: pre-scan ``cases:`` out of the body BEFORE
   # ``contextHandle`` runs ``checkContractual`` (``cases`` is not a section
   # keyword; its body is a list of sub-cases); store them so the handler can
   # pass them to ``handle`` which builds the deferred exit check.
@@ -35,7 +35,7 @@ proc proceduralContract(thisNode: NimNode,
     it.throws = throws
     it.cases = casesClauses
 
-    # Contract-case guards/ensures (Phase L) are post-state, like the plain
+    # Contract-case guards/ensures are post-state, like the plain
     # postcondition, and may reference ``old`` values. ``handle`` collected the
     # postcondition's old values into ``it.olds`` before the handler ran, but
     # ``cases`` is only known here (it was pre-scanned by ``conProc``), so merge
@@ -79,7 +79,7 @@ proc proceduralContract(thisNode: NimNode,
       return
 
     # Return type ``T`` -> exit check on ``result`` (covers constructors).
-    if fp[0].kind == nnkIdent and ($fp[0]) in invs:
+    if fp[0].kind in {nnkIdent, nnkSym} and ($fp[0]) in invs:
       let ti = invs[($fp[0])]
       if it.typeInvExit == nil: it.typeInvExit = newStmtList()
       it.typeInvExit.add rewriteFields(ti.body, ident"result", ti.fields)
@@ -91,7 +91,12 @@ proc proceduralContract(thisNode: NimNode,
       if defs.len < 3: continue
       let typeNode = defs[defs.len - 2]
       let isVar = typeNode.kind == nnkVarTy
-      let typeName = if isVar: ($typeNode[0]) else: ($typeNode)
+      let baseType = if isVar: typeNode[0] else: typeNode
+      # Skip non-ident types (e.g. ``seq[int]``, generics): they can never
+      # match a plain-object type invariant, and ``$`` on such a node
+      # (nnkBracketExpr etc.) is not supported by ``macros.`` $``.
+      if baseType.kind notin {nnkIdent, nnkSym}: continue
+      let typeName = $baseType
       if typeName notin invs: continue
       let ti = invs[typeName]
       for j in 0 ..< defs.len - 2:
