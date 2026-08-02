@@ -367,7 +367,7 @@ Semantics:
   mixing related types.
 - A violation raises `ExceptionContractDefect` (a `Defect`, not catchable by
   `Exception`). The message names the broken clause and, for a comparison
-  condition, the runtime operand values, suffixed ` (on throw of E)`.
+  condition, the runtime operand values, suffixed `(on throw of E)`.
 - Checks compile away in release mode, like other contracts.
 
 **Limitations** (v1): `old` (`` `x ``) is not supported in `throw` conditions

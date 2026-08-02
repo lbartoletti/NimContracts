@@ -23,8 +23,12 @@ Requires Nim >= 1.4.0.
 - `nim c -r -d:explainContracts tests/foo.nim` — emit diagnostics explaining how
   each contract was instrumented (see README §"explainContracts").
 - `nim c -d:release tests/foo.nim` — verify a contract compiles away in release
-  (checks are disabled in release mode; `tests/tfunc.nim` is the regression test
-  for `func` and documents the release expectation).
+  (`require`/`ensure`/`promise`/type-invariant checks are ghost-gated and
+  disabled in release mode; `tests/tfunc.nim` is the regression test for
+  `func` and documents the release expectation). **Exception:** loop/iterator
+  `invariant` and `variant` checks are emitted directly in the loop body, not
+  ghost-gated, so they remain active in release (see `docs/ROADMAP.md`
+  Phase M's release note).
 
 There is no separate lint/format step; the CI (`.github/workflows/test.yml`)
 just runs `nimble test -Y`.
