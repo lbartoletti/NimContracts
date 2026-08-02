@@ -16,7 +16,7 @@
 #   B3 -- a ``throw(E)`` condition using ``old`` (backtick) is rejected clearly
 #          instead of silently evaluating against the wrong state.
 
-import std/[os, osproc, strutils, unittest]
+import std/[os, osproc, strutils, tempfiles, unittest]
 
 const
   root = currentSourcePath.parentDir.parentDir # repo root (tests/ -> repo)
@@ -58,6 +58,17 @@ var c = Counter(x: 1)
 setX(c, 5)
 """
 
+const b2DuplicateInvariant = """
+import contracts
+contractual:
+  type Foo = object
+    x: int
+  invariant(Foo):
+    x > 0
+  invariant(Foo):
+    x < 100
+"""
+
 const b3ThrowWithOld = """
 import contracts
 contractual:
@@ -80,7 +91,7 @@ contractual:
 echo p(5)
 """
 
-# Frame conditions (Phase J): ``modifies:`` rejects writes to globals not listed.
+# Frame conditions: ``modifies:`` rejects writes to globals not listed.
 const frameUndeclaredWrite = """
 import contracts
 var g = 0
@@ -141,7 +152,7 @@ p(5)
 echo g
 """
 
-# Loop variant (Phase M): ``variant:`` is a loop section, not a proc section; and
+# Loop variant: ``variant:`` is a loop section, not a proc section; and
 # it must be a single expression.
 const variantOnProc = """
 import contracts
@@ -166,7 +177,7 @@ contractual:
       i += 1
 """
 
-# Contract cases (Phase L): ``cases:`` is a proc section (not a loop section),
+# Contract cases: ``cases:`` is a proc section (not a loop section),
 # and each case must be a single ``ensure:`` section.
 const casesOnLoop = """
 import contracts
@@ -208,7 +219,7 @@ contractual:
 echo p(5)
 """
 
-# Ghost discipline (Phase N): a symbol declared in a ``ghost:`` block may not be
+# Ghost discipline: a symbol declared in a ``ghost:`` block may not be
 # referenced from the real ``body:`` (it compiles away in release, so such a
 # leak would surface as a confusing "undeclared identifier" only in release).
 # The macro rejects it at compile time in debug, naming the leaked symbol.
@@ -248,7 +259,45 @@ contractual:
 p()
 """
 
-# Const-fold proof (Phase O), gated by ``-d:contractsProve``: a constant
+const ghostConstLeakInBody = """
+import contracts
+contractual:
+  ghost:
+    const Gc: int = 5
+  proc p(): int =
+    require: Gc > 0
+    body: Gc
+echo p()
+"""
+
+const ghostPragmaVarLeakInBody = """
+import contracts
+contractual:
+  ghost:
+    var flag {.used.} = true
+  proc p() =
+    require: flag
+    body:
+      discard flag
+p()
+"""
+
+const ghostRefInNestedLoopInvariant = """
+import contracts
+var a = 0
+var b = 4
+contractual:
+  ghost:
+    var Gflag = true
+  while a < b:
+    invariant:
+      Gflag
+    body:
+      a += 1
+echo a
+"""
+
+# Const-fold proof, gated by ``-d:contractsProve``: a constant
 # condition is checked at compile time -- provably true -> dropped, provably
 # false -> compile error naming the condition; non-constant -> runtime check.
 const proveFalseRequire = """
@@ -287,8 +336,8 @@ proc compile(snippet: string; defines = ""): tuple[output: string, exitCode: int
   ## returning the combined stdout+stderr and the exit code. ``defines`` is
   ## extra CLI text appended to the ``nim c`` invocation (e.g.
   ## ``" -d:contractsProve"``) for gated-feature snippets.
-  let dir = getTempDir() / "nimcontracts_neg"
-  createDir(dir)
+  let dir = createTempDir("nimcontracts_neg_", "")
+  defer: removeDir(dir)
   let src = dir / "neg.nim"
   writeFile(src, snippet)
   let
@@ -317,6 +366,11 @@ suite "B2: invariant on a non-plain-object is rejected":
     check code == 0
     check "Error" notin outp
 
+  test "a duplicate invariant(T) for the same type fails to compile with a clear message":
+    let (outp, code) = compile(b2DuplicateInvariant)
+    check code != 0
+    check "duplicate 'invariant(Foo)'" in outp
+
 
 suite "B3: old value in a throw condition is rejected":
   test "throw with old fails to compile with a clear message":
@@ -331,7 +385,7 @@ suite "B3: old value in a throw condition is rejected":
     check "Error" notin outp
 
 
-suite "Phase J: modifies: write frame":
+suite "modifies: write frame":
   test "plain write of an unlisted global fails to compile":
     let (outp, code) = compile(frameUndeclaredWrite)
     check code != 0
@@ -355,7 +409,7 @@ suite "Phase J: modifies: write frame":
     check "Error" notin outp
 
 
-suite "Phase M: variant: loop variant":
+suite "variant: loop variant":
   test "variant: on a proc is rejected (loop section only)":
     let (outp, code) = compile(variantOnProc)
     check code != 0
@@ -368,7 +422,7 @@ suite "Phase M: variant: loop variant":
     check "exactly one" in outp
 
 
-suite "Phase L: cases: contract cases":
+suite "cases: contract cases":
   test "cases: on a loop is rejected (proc section only)":
     let (outp, code) = compile(casesOnLoop)
     check code != 0
@@ -385,7 +439,7 @@ suite "Phase L: cases: contract cases":
     check "Error" notin outp
 
 
-suite "Phase N: ghost discipline":
+suite "ghost discipline":
   test "a ghost var referenced in the real body is rejected":
     let (outp, code) = compile(ghostVarLeakInBody)
     check code != 0
@@ -403,8 +457,25 @@ suite "Phase N: ghost discipline":
     check code == 0
     check "Error" notin outp
 
+  test "a ghost const referenced in the real body is rejected":
+    let (outp, code) = compile(ghostConstLeakInBody)
+    check code != 0
+    check "ghost" in outp
+    check "Gc" in outp
 
-suite "Phase O: const-fold proof (-d:contractsProve)":
+  test "a pragma-annotated ghost var referenced in the real body is rejected":
+    let (outp, code) = compile(ghostPragmaVarLeakInBody)
+    check code != 0
+    check "ghost" in outp
+    check "flag" in outp
+
+  test "a ghost var referenced in a loop invariant nested in the real body still compiles":
+    let (outp, code) = compile(ghostRefInNestedLoopInvariant)
+    check code == 0
+    check "Error" notin outp
+
+
+suite "const-fold proof (-d:contractsProve)":
   test "a provably-false require is a compile error in prove mode":
     let (outp, code) = compile(proveFalseRequire, " -d:contractsProve")
     check code != 0
@@ -424,3 +495,8 @@ suite "Phase O: const-fold proof (-d:contractsProve)":
     let (outp, code) = compile(proveFalseRequire)
     check code == 0
     check "Error" notin outp
+
+  test "prove ON + release: the const-fold check is ghost-gated away, so a provably-false require still compiles":
+    let (outp, code) = compile(proveFalseRequire, " -d:release -d:contractsProve")
+    check code == 0
+    check "provably false" notin outp
