@@ -1,5 +1,5 @@
 #
-# Runtime tests for contract cases ``cases:`` (Phase L, SPARK ``Contract_Cases``).
+# Runtime tests for contract cases ``cases:`` (SPARK ``Contract_Cases``).
 #
 # A ``cases:`` clause declares a set of ``(guard) => ensure: <cond>`` cases: a
 # postcondition that branches on the case guards. SPARK proves disjointness and

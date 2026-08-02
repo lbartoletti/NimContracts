@@ -136,7 +136,7 @@ proc handle(ct: Context, handler: proc(ct: Context) {.closure.}): NimNode =
 
     if ct.post != nil or ct.cases.len > 0:
       # The exit check (deferred) bundles the plain postcondition and the
-      # contract-cases check (Phase L). Both run at scope exit, where
+      # contract-cases check. Both run at scope exit, where
       # ``result``, parameters and captured ``old`` values are in scope.
       let exitBody = newStmtList()
       if ct.post != nil:
@@ -207,13 +207,13 @@ proc handle(ct: Context, handler: proc(ct: Context) {.closure.}): NimNode =
     # the implicit result explicit so the deferred checks see the real return
     # value on every backend. Triggered by either a postcondition or a
     # type-invariant exit check on ``result`` (return type ``T``).
-    # Exception contracts (Phase I) also wrap the body in a ``try/except``;
+    # Exception contracts also wrap the body in a ``try/except``;
     # the same result-assignment hazard applies, so a ``throw`` clause on a
     # value-returning routine with an expression body triggers this too.
     if (ct.post != nil or ct.typeInvExit != nil or ct.throws.len > 0) and
         ct.routineHasResult:
       tmp = explicitResultBody(tmp)
-    # Exception contracts (Phase I): wrap the body in a ``try/except`` with
+    # Exception contracts: wrap the body in a ``try/except`` with
     # one branch per ``throw(E): cond``. Ghost-gated so it compiles away in
     # release (no try/except overhead; the clauses were already stripped).
     # The exit-check flag wrapper (``wrapWithRaisedFlag``) is applied here too:
