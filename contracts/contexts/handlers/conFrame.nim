@@ -1,5 +1,5 @@
 #
-# Frame conditions (Phase J, v1: ``modifies:``)
+# Frame conditions (v1: ``modifies:``)
 #
 # SPARK's frame contracts (``Global``/``Depends``) restrict what a subprogram may
 # read or write. NimContracts v1 implements the *write* frame only: a
@@ -91,14 +91,40 @@ proc collectLocalNames(n: NimNode; names: var Table[string, bool]) =
           let nm = d[i]
           if nm.kind == nnkIdent: names[$nm] = true
           elif nm.kind == nnkSym: names[nm.strVal] = true
+      elif d.kind == nnkVarTuple and d.len >= 3:
+        for i in 0 ..< d.len - 2:
+          let nm = d[i]
+          if nm.kind == nnkIdent: names[$nm] = true
+          elif nm.kind == nnkSym: names[nm.strVal] = true
+  of nnkForStmt:
+    # Binders are all children but the last two (iterable expr, body); each
+    # is either a bare ident or a single ``nnkVarTuple`` (``for (a, b) in``).
+    for i in 0 ..< n.len - 2:
+      let binder = n[i]
+      case binder.kind
+      of nnkIdent: names[$binder] = true
+      of nnkSym: names[binder.strVal] = true
+      of nnkVarTuple:
+        for j in 0 ..< binder.len - 1:
+          let nm = binder[j]
+          if nm.kind == nnkIdent: names[$nm] = true
+          elif nm.kind == nnkSym: names[nm.strVal] = true
+      else: discard
+    collectLocalNames(n[n.len - 2], names)
+    collectLocalNames(n[n.len - 1], names)
   else:
     for c in n.children:
       collectLocalNames(c, names)
 
 proc isAugAsgnOp(op: string): bool =
-  ## A Nim augmented-assignment operator (``+=`` etc., desugared to ``nnkInfix``)
-  ## -- comparisons ending in ``=`` (``==``, ``!=``, ``<=``, ``>=``) are excluded.
-  op.len > 1 and op.endsWith("=") and op notin ["==", "!=", "<=", ">="]
+  ## A Nim augmented-assignment operator (``+=`` etc., desugared to ``nnkInfix``).
+  ## Follows Nim's own operator-precedence rule: an operator ending in ``=``
+  ## is assignment-shaped UNLESS it starts with ``<``, ``>``, ``!``, ``=``,
+  ## ``~`` or ``?`` (those get comparison/other fixed precedence instead --
+  ## e.g. ``==``, ``!=``, ``<=``, ``>=``, and user-defined ones like ``~=``,
+  ## a common "approximately equal" operator, which is a comparison, not a
+  ## write).
+  op.len > 1 and op.endsWith("=") and op[0] notin {'<', '>', '!', '=', '~', '?'}
 
 proc checkWrites(n: NimNode; locals: Table[string, bool]; modSet: seq[string];
                  entName: string) =
@@ -116,6 +142,7 @@ proc checkWrites(n: NimNode; locals: Table[string, bool]; modSet: seq[string];
       error("modifies: '" & entName & "' writes '" & r & "' but '" & r &
         "' is not listed in `modifies:` (and is not a parameter or local). " &
         "Add it to `modifies:` or make it a local.", n[0])
+    checkWrites(n[1], locals, modSet, entName)
   of nnkInfix:
     if n[0].kind == nnkIdent and isAugAsgnOp($n[0]):
       let r = n[1].rootIdentOf
@@ -140,7 +167,8 @@ proc checkModifies(code: NimNode; modSet: seq[string]) =
   if stmts == nil: return
   let bodySec = stmts.findChild(it.kind == nnkCall and it[0].kind == nnkIdent and
                                ($it[0]) == "body" and it.len == 2)
-  if bodySec == nil: return
+  if bodySec == nil:
+    error("modifies: '" & $code.name & "' declares modifies: but has no body: section", code)
   let body = bodySec[1]
   var locals = initTable[string, bool]()
   locals["result"] = true

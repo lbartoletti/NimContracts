@@ -1,5 +1,5 @@
 #
-# Runtime tests for the write-frame contract ``modifies:`` (Phase J, v1).
+# Runtime tests for the write-frame contract ``modifies:`` (v1).
 #
 # ``modifies:`` is a *compile-time* check (no runtime effect): the macro rejects
 # writes to globals not listed in the clause. These tests exercise the runtime
@@ -90,3 +90,71 @@ suite "modifies: write frame (runtime behaviour)":
     counter = 0
     check compute(3) == 6
     check counter == 6
+
+  test "a tuple-unpacked local is not flagged as an unlisted global write":
+    proc split(n: int): int {.contractual.} =
+      require:
+        n > 0
+      modifies:
+        counter
+      body:
+        let (q, r) = (n div 2, n mod 2)
+        var q2 = q
+        q2 = q2 + 1
+        counter = q2
+        result = q2 + r
+    counter = 0
+    check split(7) == 5
+    check counter == 4
+
+  test "a user-defined comparison operator ending in '=' (e.g. ~=) is not treated as a write":
+    proc `~=`(a, b: float): bool = abs(a - b) < 0.01
+    var target: float
+    proc checkClose(x: float) {.contractual.} =
+      modifies:
+        target
+      body:
+        target = x
+        discard (1.0 ~= x)
+    checkClose(1.0)
+    check target == 1.0
+
+  test "a for-loop variable is not flagged as an unlisted global write":
+    proc sumUp(n: int): int {.contractual.} =
+      require:
+        n > 0
+      modifies:
+        counter
+      body:
+        for i in 0 .. n:
+          var j = i
+          inc j
+          counter = j
+        result = counter
+    counter = 0
+    check sumUp(3) == 4
+    check counter == 4
+
+  test "writing an indexed element of a listed global sequence runs":
+    var gseq = @[0, 0, 0]
+    proc setElem(i, v: int) {.contractual.} =
+      modifies:
+        gseq
+      body:
+        gseq[i] = v
+    setElem(1, 42)
+    check gseq == @[0, 42, 0]
+
+  test "writing a listed global inside a nested if within a while runs":
+    proc countTo(n: int) {.contractual.} =
+      modifies:
+        counter
+      body:
+        var i = 0
+        while i < n:
+          if i mod 2 == 0:
+            counter = i
+          inc i
+    counter = 0
+    countTo(5)
+    check counter == 4
