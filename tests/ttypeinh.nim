@@ -1,5 +1,5 @@
 #
-# Regression tests for Phase I (Part A): type-invariant inheritance.
+# Regression tests for type-invariant inheritance.
 #
 # A subtype ``object of Parent`` inherits the parent's type invariant: the
 # effective invariant is the parent's invariant conjoined (AND) with the
@@ -8,7 +8,7 @@
 #
 # Nim requires inheritable objects to descend from ``RootObj``. The type, its
 # invariant, and the routines that touch it all live in one ``contractual``
-# block (Phase H limitation, preserved).
+# block (a documented limitation, preserved).
 #
 # Violations raise ``InvariantDefect``. Checks compile away in release.
 
@@ -64,6 +64,23 @@ contractual:
     ## Inherits Counter + SubCounter + own -> checks all four fields.
     body:
       v.w = n
+
+  # Parent with NO own invariant, whose field is referenced by the CHILD's
+  # own invariant: the parent's fields must still be collected (so
+  # ``rewriteFields`` can rewrite them to ``self.<field>``), independently of
+  # whether the parent itself declares an invariant.
+  type NoInvParent = object of RootObj
+    p: int
+
+  type ChildRefsParentField = object of NoInvParent
+    q: int
+
+  invariant(ChildRefsParentField):
+    p > 0 and q > 0
+
+  proc newChildRefsParentField(pp, qq: int): ChildRefsParentField =
+    body:
+      ChildRefsParentField(p: pp, q: qq)
 
 
 suite "subtype with own invariant inherits the parent's invariant":
@@ -152,6 +169,20 @@ suite "multi-level inheritance accumulates invariants":
     var s = SubSub(x: c.x, y: c.y, z: c.z, w: 7)
     try:
       setW(s, -1)  # w = -1 violates own w > 0
+      fail()
+    except InvariantDefect:
+      discard
+
+
+suite "child invariant referencing a field of a parent with no own invariant":
+  test "constructor honoring the invariant does not raise":
+    let c = newChildRefsParentField(2, 3)
+    check c.p == 2
+    check c.q == 3
+
+  test "constructor violating the parent-declared field's clause raises at exit":
+    try:
+      discard newChildRefsParentField(0, 3)  # p = 0 violates p > 0
       fail()
     except InvariantDefect:
       discard

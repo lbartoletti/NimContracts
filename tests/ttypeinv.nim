@@ -133,3 +133,44 @@ suite "type invariant is checked on value parameters (T)":
   test "a seq[int] parameter alongside a type-invariant parameter does not crash the scan":
     let c = newCounter(4, 4)
     check sumWithLog(c, @[1, 2, 3]) == 8
+
+suite "type invariant on a variant object (case fields)":
+  contractual:
+    type Shape = object
+      case isCircle: bool
+      of true:
+        r: float
+      of false:
+        s: float
+
+    invariant(Shape):
+      (if isCircle: r > 0 else: s > 0)
+
+    proc mkCircle(rr: float): Shape =
+      body:
+        Shape(isCircle: true, r: rr)
+
+  test "invariant referencing a case-branch field does not crash and holds":
+    check mkCircle(2.0).r == 2.0
+
+  test "invariant referencing a case-branch field raises on violation":
+    try:
+      discard mkCircle(-1.0)
+      fail()
+    except InvariantDefect:
+      discard
+
+suite "type invariant body using object-constructor / named-arg syntax":
+  contractual:
+    type Box = object
+      x: int
+
+    invariant(Box):
+      x > 0 and Box(x: x).x > 0
+
+    proc mkBox(a: int): Box =
+      body:
+        Box(x: a)
+
+  test "a constructor field label matching a field name is not rewritten":
+    check mkBox(3).x == 3
