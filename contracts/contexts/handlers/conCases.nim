@@ -1,5 +1,5 @@
 #
-# Contract cases (Phase L, SPARK ``Contract_Cases``)
+# Contract cases (SPARK ``Contract_Cases``)
 #
 # ``cases:`` declares a set of ``(guard) => ensure: <cond>`` cases: a runtime
 # postcondition that branches on the case guards. SPARK proves disjointness and
@@ -88,7 +88,8 @@ proc buildCasesCheck(casesClauses: seq[(NimNode,
   result.add newVarStmt(idxSym, newIntLitNode(-1))
   # Evaluate every guard (post-state: result/params/old in scope) and count
   # matches. All guards are evaluated (not first-match) so an overlap is caught.
-  for k, (guard, ensure) in casesClauses:
+  for k, clause in casesClauses:
+    let (guard, ensure) = clause
     var g = guard
     if g.kind == nnkPar and g.len == 1: g = g[0]
     # Rewrite `` `x` `` old-value refs to the captured old-value idents.
@@ -107,7 +108,8 @@ proc buildCasesCheck(casesClauses: seq[(NimNode,
   # Check the matching case's ensure (only reachable when matchCount == 1, so
   # exactly one ``idxSym == k`` branch fires).
   let casesIf = newNimNode(nnkIfStmt)
-  for k, (guard, ensure) in casesClauses:
+  for k, clause in casesClauses:
+    let (guard, ensure) = clause
     let cond = infix(idxSym, "==", newIntLitNode(k))
     let ensureCheck = contractInstance(ident(PostConditionDefect.name), ensure)
     let branchBody = if ensureCheck != nil: newStmtList(

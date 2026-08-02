@@ -10,7 +10,10 @@ proc findContract(thisNode: NimNode,
   ## ``invs`` is the type-invariant map built by the ``contractual`` macro's
   ## pre-scan (issue #H): routines whose signature touches a type with an
   ## invariant get checks injected (see ``conProc``). It is threaded through
-  ## the recursion so nested routines inherit the enclosing block's invariants.
+  ## the recursion so nested ``proc``/``func``/``converter``/``method``
+  ## definitions inherit the enclosing block's invariants. Limitation (v1):
+  ## ``invs`` is *not* passed down into ``iterator``/``while``/``for`` --
+  ## type-invariant checks are not injected for iterator or loop parameters.
   result = thisNode
   case result.kind:
   of nnkProcDef, nnkFuncDef, nnkConverterDef, nnkMethodDef:
@@ -63,7 +66,7 @@ macro contractual*(code: untyped): untyped =
   ## multi-block macros (similar to if-else), this macro will stop
   ## affecting compilation process and therefore get deprecated.
   ##
-  ## Type invariants (Phase H): a top-level ``invariant(T): <expr>`` call in
+  ## Type invariants: a top-level ``invariant(T): <expr>`` call in
   ## the block declares an invariant over ``T``'s fields; it is pre-scanned
   ## into a map and stripped from the block, then routines touching ``T`` get
   ## the invariant checked at entry/exit automatically.
