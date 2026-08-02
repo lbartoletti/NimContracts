@@ -18,6 +18,14 @@ proc isComparisonInfix(n: NimNode): bool {.compileTime.} =
     "of"]
   result = ($n[0]).normalize in ops
 
+proc isValueComparisonInfix(n: NimNode): bool {.compileTime.} =
+  ## Like ``isComparisonInfix``, but restricted to the subset whose operands
+  ## are runtime values safe to bind to a ``let`` (used to decide whether to
+  ## take the evaluate-once bound path in ``contractInstance``): excludes
+  ## ``is``/``isnot``/``of``, whose right-hand side is a type expression, not
+  ## a value (``let x = SomeType`` does not compile).
+  n.isComparisonInfix and ($n[0]).normalize notin ["is", "isnot", "of"]
+
 proc unwrapPar(n: NimNode): NimNode {.compileTime.} =
   ## Peel a single parenthesisation: ``(a < b)`` -> ``a < b``.
   result = n
@@ -25,7 +33,7 @@ proc unwrapPar(n: NimNode): NimNode {.compileTime.} =
     result = result[0]
 
 proc dollarWhen(x: NimNode): NimNode {.compileTime.} =
-  ## ``when compiles($x): $x else: "<no $"`` as a value expression. Lets a
+  ## ``when compiles($x): $x else: "<no $>"`` as a value expression. Lets a
   ## contract show the runtime value of an operand when its type has a ``$``,
   ## and fall back to ``"<no $"`` otherwise — so types without a ``$`` do not
   ## break the contract's compilation.
@@ -57,6 +65,30 @@ proc valuesMsg(cond: NimNode): NimNode {.compileTime.} =
   for i in 1 ..< parts.len:
     result = strConcat(result, parts[i])
 
+proc boundValuesMsg(lhsSrc, rhsSrc, lhsSym, rhsSym: NimNode): NimNode {.compileTime.} =
+  ## Like ``valuesMsg``, but for a comparison whose operands were already
+  ## evaluated once by the caller and bound to ``lhsSym``/``rhsSym``:
+  ## ``lhsSrc``/``rhsSrc`` supply the operands' source text (via
+  ## ``operandName``), while the bound symbols supply the runtime value shown
+  ## (via ``dollarWhen``) -- so the message reports exactly the value that was
+  ## checked, without re-running a possibly-impure operand expression.
+  let parts = [
+    newStrLitNode(" ["), operandName(lhsSrc), newStrLitNode("="), dollarWhen(lhsSym),
+    newStrLitNode(", "), operandName(rhsSrc), newStrLitNode("="), dollarWhen(rhsSym),
+    newStrLitNode("]")]
+  result = parts[0]
+  for i in 1 ..< parts.len:
+    result = strConcat(result, parts[i])
+
+proc buildRaiseStmt(exceptionName: NimNode, baseStr: string,
+                     valuesPart, ctxMsg: NimNode): NimNode {.compileTime.} =
+  ## ``raise newException(exceptionName, baseStr & valuesPart & ctxMsg)``.
+  var msg = strConcat(newLit(baseStr), valuesPart)
+  if ctxMsg != nil:
+    msg = strConcat(msg, ctxMsg)
+  result = newNimNode(nnkRaiseStmt).add(
+    newCall(ident"newException", exceptionName, msg))
+
 proc iterCounterDecl(): NimNode {.compileTime.} =
   ## ``var contractIterN = 0`` declaration (gensym). The iteration counter is
   ## incremented once per loop iteration / iterator yield and shown in the
@@ -87,7 +119,7 @@ proc counterCtxMsg(sym: NimNode): NimNode {.compileTime.} =
     strConcat(newNimNode(nnkPrefix).add(ident"$", sym), newStrLitNode(")")))
 
 proc buildProveTriage(newCond, sig, staticMsgLit: NimNode): NimNode {.compileTime.} =
-   ## Phase O const-fold proof triage for one condition. Emits:
+   ## Const-fold proof triage for one condition. Emits:
    ##
    ## .. code-block:: nim
    ##   when compiles(foldToBool(newCond)):
@@ -123,7 +155,7 @@ proc contractInstance(exceptionName, code: NimNode,
    ## loop/iterator invariants to show the iteration count); ``nil`` for
    ## proc pre/post and ``promise`` (they run once, no iteration context).
    ##
-   ## Phase O: when ``-d:contractsProve`` is set, each condition is wrapped in
+   ## When ``-d:contractsProve`` is set, each condition is wrapped in
    ## a const-fold triage (``buildProveTriage``) -- provably-true constant
    ## conditions are dropped, provably-false ones are a compile error, and
    ## non-constant ones keep the runtime check. When off (default), the plain
@@ -141,11 +173,6 @@ proc contractInstance(exceptionName, code: NimNode,
          # The defect message is the base text plus the runtime values of the
          # operands (issue #14): ``broke '...' at ... [lhs=<v>, rhs=<v>]``,
          # plus the optional context (iteration count) when provided.
-         var msg = strConcat(newLit(baseStr), valuesMsg(newCond))
-         if ctxMsg != nil:
-            msg = strConcat(msg, ctxMsg)
-         let sig = newNimNode(nnkRaiseStmt).add(
-            newCall(ident"newException", exceptionName, msg))
 
          # default 'true' in if-s and when-s
          if (cond.kind == nnkIfStmt or
@@ -156,13 +183,43 @@ proc contractInstance(exceptionName, code: NimNode,
                   add(newLit(true)))
 
          if prove:
+            let sig = buildRaiseStmt(exceptionName, baseStr, valuesMsg(newCond), ctxMsg)
             result.add buildProveTriage(newCond, sig,
                newLit("provably false contract: " & srcStr))
          else:
-            result.
-               add(newNimNode(nnkElifBranch).
-                  add(newCond.prefix("not")).
-                  add(sig))
+            let unwrapped = newCond.unwrapPar
+            if unwrapped.isValueComparisonInfix:
+               # Bind each operand to a fresh 'let' and reuse the bound value
+               # for both the check and the defect message, instead of
+               # splicing the operand's source expression twice: otherwise an
+               # impure operand (e.g. a call) runs twice, and the reported
+               # value can differ from the one actually checked.
+               let lhsSrc = unwrapped[1]
+               let rhsSrc = unwrapped[2]
+               let lhsSym = genSym(nskLet, "lhsVal")
+               let rhsSym = genSym(nskLet, "rhsVal")
+               let boundCond = newNimNode(nnkInfix).add(
+                  unwrapped[0].copyNimTree, lhsSym, rhsSym)
+               let sig = buildRaiseStmt(exceptionName, baseStr,
+                  boundValuesMsg(lhsSrc, rhsSrc, lhsSym, rhsSym), ctxMsg)
+               let checkIf = newIfStmt((boundCond.prefix("not"), sig))
+               let blockBody = newStmtList(
+                  newLetStmt(lhsSym, lhsSrc),
+                  newLetStmt(rhsSym, rhsSrc),
+                  checkIf,
+                  newLit(false))
+               let blockExpr = newNimNode(nnkBlockStmt).
+                  add(newEmptyNode(), blockBody)
+               result.
+                  add(newNimNode(nnkElifBranch).
+                     add(blockExpr).
+                     add(newNimNode(nnkDiscardStmt).add(newEmptyNode())))
+            else:
+               let sig = buildRaiseStmt(exceptionName, baseStr, valuesMsg(newCond), ctxMsg)
+               result.
+                  add(newNimNode(nnkElifBranch).
+                     add(newCond.prefix("not")).
+                     add(sig))
 
 macro contractInstanceMacro(exceptionName, code: untyped): untyped =
    ghost:
