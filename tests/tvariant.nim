@@ -1,5 +1,5 @@
 #
-# Runtime tests for the loop variant ``variant:`` (Phase M, SPARK Loop_Variant).
+# Runtime tests for the loop variant ``variant:`` (SPARK Loop_Variant).
 #
 # A loop variant is a single integer expression that must strictly decrease and
 # stay >= 0 across each iteration, establishing termination. SPARK proves it;

@@ -1,8 +1,9 @@
 #
-# Runtime tests for the const-fold proof mode (Phase O), default (prove OFF).
+# Runtime tests for the const-fold proof mode, default (prove OFF).
 #
-# Phase O adds a "poor man's proof" gated by ``-d:contractsProve``: when on, a
-# contract condition that Nim can constant-fold is checked at compile time --
+# The const-fold proof mode adds a "poor man's proof" gated by
+# ``-d:contractsProve``: when on, a contract condition that Nim can
+# constant-fold is checked at compile time --
 # provably true -> dropped (no runtime check), provably false -> compile error.
 # Non-constant conditions fall back to the runtime check. This file runs under
 # the default (prove OFF) path exercised by ``nimble test``: constant

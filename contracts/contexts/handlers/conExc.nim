@@ -1,5 +1,5 @@
 #
-# Exception contracts (Phase I)
+# Exception contracts
 #
 # ``throw(E): cond`` declares that if exception ``E`` escapes the routine, ``cond``
 # must hold; otherwise ``ExceptionContractDefect`` is raised in its place. Several

@@ -1,5 +1,5 @@
 #
-# Regression tests for Phase I (Part B): exception contracts.
+# Regression tests for exception contracts.
 #
 # ``throw(E): cond`` declares that if exception ``E`` escapes the routine, ``cond``
 # must hold; otherwise ``ExceptionContractDefect`` is raised (and ``E`` is swallowed).
@@ -128,7 +128,7 @@ suite "multiple throw clauses give one except branch per exception":
       discard  # no throw(OSError) clause -> propagates as-is
 
 
-suite "throw condition message shows operand values (Phase F)":
+suite "throw condition message shows operand values":
   test "comparison cond reports its operands":
     proc lenIs3(s: string): int {.contractual.} =
       throw(ValueError):

@@ -35,7 +35,7 @@ proc loopContract(this: NimNode): NimNode =
             it.impl.add updateFlag(boundedFlag.getFlagSym)
 
       if it.variant != nil:
-         # Loop variant (Phase M, SPARK ``Loop_Variant``): a single integer
+         # Loop variant (SPARK ``Loop_Variant``): a single integer
          # expression that must strictly decrease and stay >= 0 across each
          # iteration, establishing termination. SPARK proves it; we check at
          # runtime. The previous value is carried across iterations via

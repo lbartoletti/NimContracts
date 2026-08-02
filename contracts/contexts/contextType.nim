@@ -35,7 +35,7 @@ type EntityKind = enum
   other        # other code
 
 ## A type invariant declared via ``invariant(T): <expr>`` in a ``contractual``
-## block (Phase H). ``fields`` are ``T``'s field names (so the body can be
+## block. ``fields`` are ``T``'s field names (so the body can be
 ## rewritten as ``self.<field>``); ``body`` is the invariant expression.
 type TypeInvariant = tuple
   fields: seq[string]
@@ -59,7 +59,7 @@ type Context = ref object
   throws: seq[(NimNode, NimNode)]   # exception contracts ``throw(E): cond``
     ## (exception type node, condition StmtList), collected by ``conProc`` and
     ## wrapped around the body as ``try/except`` by ``handle``. Empty when none.
-  cases: seq[(NimNode, NimNode)] # contract cases ``cases:`` (Phase L)
+  cases: seq[(NimNode, NimNode)] # contract cases ``cases:``
     ## (guard, ensureConds), collected by ``conProc`` and turned into a deferred
     ## exit check by ``handle`` (exactly one guard must hold; its ensure is
     ## checked). Empty when none.

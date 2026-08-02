@@ -35,7 +35,7 @@ suite "promise outside contractual raises CustomContractDefect":
     except CustomContractDefect as e:
       check "broke 'n > 10'" in e.msg
 
-  test "promise with a comparison reports operand values (Phase F)":
+  test "promise with a comparison reports operand values":
     var n = 5
     try:
       promise:
