@@ -1,7 +1,7 @@
 #
-# Runtime + structural tests for ghost discipline (Phase N).
+# Runtime + structural tests for ghost discipline.
 #
-# Phase N formalises ``ghost var`` / ``ghost proc``: symbols declared in a
+# Ghost discipline formalises ``ghost var`` / ``ghost proc``: symbols declared in a
 # ``ghost:`` block inside a ``contractual`` block may be referenced only from
 # contracts (``require:`` / ``ensure:`` / ``cases:`` / ``throw:`` / type
 # invariants) and from other ``ghost:`` blocks (a ghost assignment inside the
@@ -53,16 +53,42 @@ contractual:
     body:
       n
 
-suite "ghost discipline (Phase N)":
+suite "ghost discipline":
   test "ghost var is usable in require/ensure and mutable via a ghost block":
-    check Gflag
+    # ``Gflag`` itself compiles away in release (it's a ghost declaration);
+    # these direct reads are debug-only, matching the documented release
+    # behavior (see CLAUDE.md's `nim c -d:release` guidance).
+    when not defined(release):
+      check Gflag
     safeClose()
-    check not Gflag
+    when not defined(release):
+      check not Gflag
     safeOpen()
-    check Gflag
+    when not defined(release):
+      check Gflag
 
   test "ghost proc is callable in a contract":
     check checked(5) == 5
+
+  test "a field selector / named-arg / ctor field matching a ghost symbol's name is not a leak":
+    proc take(flag: int): int = flag
+    type Box = object
+      flag: int
+    contractual:
+      ghost:
+        var flag = true
+      proc mkBox(n: int): Box =
+        require: flag
+        body:
+          Box(flag: n)  # ctor field name 'flag' -- not a reference
+      proc readFlag(b: Box): int =
+        body:
+          b.flag  # dot-expr selector 'flag' -- not a reference
+      proc useNamedArg(n: int): int =
+        body:
+          take(flag = n)  # named-arg name 'flag' -- not a reference
+    check readFlag(mkBox(9)) == 9
+    check useNamedArg(3) == 3
 
   test "a ghost var may be read in an ensure after mutation via a ghost block":
     contractual:
@@ -74,4 +100,5 @@ suite "ghost discipline (Phase N)":
           ghost:
             Gstate = v
     setTo(42)
-    check Gstate == 42
+    when not defined(release):
+      check Gstate == 42
