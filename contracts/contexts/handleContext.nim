@@ -56,8 +56,22 @@ proc explicitResultBody(impl: NimNode): NimNode {.compileTime.} =
       else:
         `expr`)
 
-proc wrapWithRaisedFlag(body, flag: NimNode): NimNode {.compileTime.} =
-  ## Wrap ``body`` in ``try: body except Exception: flag = true; raise``.
+proc declaredRaiseTypes(routine: NimNode): tuple[explicit: bool,
+    types: seq[NimNode]] {.compileTime.} =
+  ## Return the exception types from an explicit ``raises: [...]`` pragma.
+  let pragmas = routine.findChild(it.kind == nnkPragma)
+  if pragmas == nil:
+    return
+  for pragma in pragmas:
+    if pragma.kind == nnkExprColonExpr and pragma.len == 2 and
+        pragma[0].eqIdent("raises") and pragma[1].kind == nnkBracket:
+      result.explicit = true
+      for exceptionType in pragma[1]:
+        result.types.add exceptionType.copyNimTree
+      return
+
+proc wrapWithRaisedFlag(body, flag, routine: NimNode): NimNode {.compileTime.} =
+  ## Wrap ``body`` so an escaping exception marks the exit checks as skipped.
   ##
   ## The ``except`` branch sets the shared ``flag`` then re-raises the
   ## in-flight exception unchanged. The deferred exit checks (postcondition /
@@ -75,11 +89,29 @@ proc wrapWithRaisedFlag(body, flag: NimNode): NimNode {.compileTime.} =
   ## the deferred checks are stripped, the flag is unused, and the wrapper is
   ## not generated — zero overhead.
   let bodyStmts = if body.kind == nnkStmtList: body else: newStmtList(body)
-  let exceptBody = newStmtList(
-    newAssignment(flag, newLit(true)),
-    newTree(nnkRaiseStmt, newNimNode(nnkEmpty)))
-  result = newTree(nnkTryStmt, bodyStmts,
-                   newTree(nnkExceptBranch, ident"Exception", exceptBody))
+  let declared = routine.declaredRaiseTypes
+  result = newTree(nnkTryStmt, bodyStmts)
+  if declared.explicit:
+    var catchesDefect = false
+    for exceptionType in declared.types:
+      catchesDefect = catchesDefect or exceptionType.eqIdent("Exception") or
+        exceptionType.eqIdent("Defect")
+      let exceptBody = newStmtList(
+        newAssignment(flag, newLit(true)),
+        newTree(nnkRaiseStmt, newNimNode(nnkEmpty)))
+      result.add newTree(nnkExceptBranch, exceptionType, exceptBody)
+    # Defects are outside Nim's tracked ``raises`` effect, but must still skip
+    # deferred exit checks while unwinding so they cannot be masked.
+    if not catchesDefect:
+      let defectBody = newStmtList(
+        newAssignment(flag, newLit(true)),
+        newTree(nnkRaiseStmt, newNimNode(nnkEmpty)))
+      result.add newTree(nnkExceptBranch, ident"Defect", defectBody)
+  else:
+    let exceptBody = newStmtList(
+      newAssignment(flag, newLit(true)),
+      newTree(nnkRaiseStmt, newNimNode(nnkEmpty)))
+    result.add newTree(nnkExceptBranch, ident"Exception", exceptBody)
 
 proc routineHasResult(ct: Context): bool =
   ## Whether the entity owns a ``result`` variable (proc/func/converter/method
@@ -225,7 +257,7 @@ proc handle(ct: Context, handler: proc(ct: Context) {.closure.}): NimNode =
       if ct.throws.len > 0:
         tmp = wrapThrows(tmp, ct.throws)
       if raisedFlag != nil:
-        tmp = wrapWithRaisedFlag(tmp, raisedFlag)
+        tmp = wrapWithRaisedFlag(tmp, raisedFlag, ct.tail)
     do:
       discard
     # Place the doc comment as the first child of the routine body so that
